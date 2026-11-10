@@ -1,12 +1,12 @@
+use core::alloc::AllocError;
 use core::mem::{ManuallyDrop, MaybeUninit};
 use core::pin::Pin;
 use core::task::Context;
 
-use seryu::alloc::OutOfCapacity;
+use seryu::alloc::{MmapAlloc, OutOfCapacity};
 use seryu::event::{Event, Interest};
 use seryu::os::Socket;
 
-use crate::alloc::{self, Mmap};
 use crate::error::Error;
 use crate::http::{ClientTask, Spawner};
 use crate::shared::{self, Global, TaskId};
@@ -24,22 +24,23 @@ pub trait Hooks {
 // ===== Clients =====
 
 pub struct Clients<H> {
-    tasks: Mmap<[Task; TASKS_CAP]>,
+    tasks: Box<[Task; TASKS_CAP], MmapAlloc>,
     len: usize,
     last: usize,
     hooks: H,
 }
 
 impl<H: Hooks + Global> Clients<H> {
-    pub fn new() -> alloc::Result<Self> {
+    pub fn new() -> Result<Self, AllocError> {
         Self::from_parts(H::global())
     }
 }
 
 impl<H: Hooks> Clients<H> {
-    pub fn from_parts(hooks: H) -> alloc::Result<Self> {
+    pub fn from_parts(hooks: H) -> Result<Self, AllocError> {
         // SAFETY: `Task` is valid with zeroed byte-pattern
-        let tasks = unsafe { Mmap::zeroed()? };
+        let tasks = unsafe { Box::new_zeroed_in(MmapAlloc).assume_init() };
+        // let tasks = unsafe { Mmap::zeroed()? };
         Ok(Self { tasks, len: 0, last: 0, hooks })
     }
 

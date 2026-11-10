@@ -2,11 +2,10 @@ use core::mem::MaybeUninit;
 use core::pin::Pin;
 use core::task::{Context, Poll, ready};
 
-use seryu::alloc::MmapAlloc;
+use seryu::alloc::{self, MmapAlloc};
 use seryu::event::Interest;
 use seryu::os::Socket;
 
-use crate::alloc;
 use crate::error::Error;
 use crate::http::any::AnyFuture;
 

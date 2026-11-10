@@ -2,10 +2,9 @@ use core::mem::MaybeUninit;
 use core::slice;
 use core::task::Poll;
 
-use seryu::h1;
 use seryu::os::{ReadError, Socket};
+use seryu::{alloc, h1};
 
-use crate::alloc;
 use crate::error::Error;
 use crate::http::request::{Request, RequestData};
 

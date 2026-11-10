@@ -2,17 +2,16 @@ use core::mem::MaybeUninit;
 use core::slice;
 use core::task::{Context, Poll};
 
+use seryu::alloc::MmapAlloc;
 use seryu::bytes::Buf;
 use seryu::os::{ReadError, Socket};
 use seryu::postgres::DecodeError;
 use seryu::postgres::backend::Message;
 
-use crate::alloc::{self, Mmap};
-
 // ===== ReadBuf =====
 
 pub struct ReadBuf {
-    buf: Mmap<[MaybeUninit<u8>; Self::CAPACITY]>,
+    buf: Box<[MaybeUninit<u8>; Self::CAPACITY], MmapAlloc>,
     len: usize,
     off: usize,
 }
@@ -22,8 +21,9 @@ pub struct ReadBuf {
 impl ReadBuf {
     pub const CAPACITY: usize = 1024;
 
-    pub fn new() -> alloc::Result<ReadBuf> {
-        Mmap::array().map(|buf| Self { buf, len: 0, off: 0 })
+    pub fn new() -> Self {
+        let buf = Box::map(Box::new_uninit_in(MmapAlloc), |e| e.transpose());
+        Self { buf, len: 0, off: 0 }
     }
 }
 

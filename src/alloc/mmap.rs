@@ -1,102 +1,62 @@
-use core::mem::MaybeUninit;
-use core::ptr::NonNull;
-use core::{fmt, ops, result};
+use core::alloc::{AllocError, Allocator, GlobalAlloc, Layout};
+use core::ptr::{self, NonNull};
 
 use genos::mem::mmap;
-use genos::{arch, sys};
-
-use crate::alloc::Allocator;
-
-pub type MmapError = sys::Error<arch::sys_mmap>;
-
-pub type Result<T, E = MmapError> = result::Result<T, E>;
 
 pub const PAGE_SIZE: usize = 4096;
 
-// ===== core =====
+// ===== MmapAlloc =====
 
-fn mmap_anon<T>() -> Result<NonNull<T>> {
-    const { assert!(align_of::<T>() <= PAGE_SIZE) }
-    mmap::mmap_anon(
-        0 as _,
-        size_of::<T>(),
-        mmap::Prot::READ | mmap::Prot::WRITE,
-        mmap::Flags::PRIVATE | mmap::Flags::ANON,
-    )
-    .map(NonNull::cast)
-}
-
-fn munmap<T>(ptr: *mut T) {
-    let _ = mmap::munmap(ptr.cast(), size_of::<T>());
-}
-
-// ===== Mmap =====
-
-#[repr(transparent)]
-pub struct Mmap<T>(NonNull<T>);
-
-impl<T> Drop for Mmap<T> {
-    #[inline]
-    fn drop(&mut self) {
-        munmap(self.0.as_ptr());
-    }
-}
-
-impl<T> Mmap<T> {
-    /// Allocate new `Mmap` with its bytes set to zero.
-    ///
-    /// # Safety
-    ///
-    /// `T` must be valid in all-zero byte-pattern.
-    #[inline]
-    pub unsafe fn zeroed() -> Result<Self> {
-        mmap_anon().map(Self)
-    }
-}
-
-impl<T, const N: usize> Mmap<[MaybeUninit<T>; N]> {
-    #[inline]
-    pub fn array() -> Result<Self> {
-        mmap_anon().map(Self)
-    }
-}
-
-impl<T> ops::Deref for Mmap<T> {
-    type Target = T;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        unsafe { self.0.as_ref() }
-    }
-}
-
-impl<T> ops::DerefMut for Mmap<T> {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        unsafe { self.0.as_mut() }
-    }
-}
-
-impl<T: fmt::Debug> fmt::Debug for Mmap<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        T::fmt(self, f)
-    }
-}
-
-// ===== Allocator =====
-
+/// `mmap(2)` based memory allocator.
+#[derive(Debug, Clone, Copy)]
 pub struct MmapAlloc;
 
 unsafe impl Allocator for MmapAlloc {
-    type Error = MmapError;
-
     #[inline]
-    fn allocate<T>(&self) -> Result<NonNull<T>, Self::Error> {
-        mmap_anon()
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        if layout.align() > PAGE_SIZE {
+            return Err(AllocError);
+        }
+        match mmap::mmap_anon(
+            0 as _,
+            layout.size(),
+            mmap::Prot::READ | mmap::Prot::WRITE,
+            mmap::Flags::PRIVATE | mmap::Flags::ANON,
+        ) {
+            Ok(p) => Ok(NonNull::slice_from_raw_parts(p.cast(), layout.size())),
+            Err(_) => Err(AllocError),
+        }
     }
 
     #[inline]
-    unsafe fn deallocate<T>(&self, ptr: NonNull<T>) {
-        munmap(ptr.as_ptr());
+    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+        unsafe { self.dealloc(ptr.as_ptr(), layout) };
+    }
+
+    #[inline]
+    fn allocate_zeroed(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        // mmap(2) anonymus allocation zeroed the content
+        self.allocate(layout)
+    }
+}
+
+unsafe impl GlobalAlloc for MmapAlloc {
+    #[inline]
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        match self.allocate(layout) {
+            Ok(p) => p.as_ptr().cast(),
+            Err(_) => ptr::null_mut(),
+        }
+    }
+
+    #[inline]
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        let _ = mmap::munmap(ptr.cast(), layout.size());
+    }
+
+    #[inline]
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // mmap(2) anonymus allocation zeroed the content
+        unsafe { self.alloc(layout) }
     }
 }

@@ -1,15 +1,16 @@
+#![feature(allocator_ext, maybe_uninit_uninit_array_transpose)]
 #![allow(clippy::module_inception)]
+extern crate alloc;
+
+use alloc::boxed::Box;
 use core::pin;
 
-use seryu::alloc::{Arena, Brk};
-
-use crate::app::{EventBuf, EventKind, GlobalRt, Rt};
+use crate::app::{Brk, EventKind, GlobalRt, Rt};
 use crate::error::Error;
 use crate::http::{Clients, Request, Server};
 use crate::os::Signal;
 
 // OS
-mod alloc;
 mod error;
 mod os;
 
@@ -26,8 +27,7 @@ mod app;
 fn main() -> Result<(), Error> {
     let _ = pg::connect();
 
-    let arena = Arena::<_, { alloc::PAGE_SIZE }>::new(Brk)?;
-    let mut events = EventBuf::uninit_array(&arena)?;
+    let mut events = Box::new_uninit_slice_in(128, Brk);
 
     let pin = pin::pin!(Rt::new()?);
     pin.setup();
@@ -41,7 +41,7 @@ fn main() -> Result<(), Error> {
 
     loop {
         // ===== Wait for Events =====
-        let events = GlobalRt.poll.wait(&mut *events)?;
+        let events = GlobalRt.poll.wait(&mut events)?;
 
         // ===== Schedule Tasks =====
         for event in events {

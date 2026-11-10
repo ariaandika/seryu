@@ -1,17 +1,15 @@
 use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
 
-use seryu::alloc::OutOfCapacity;
+use seryu::alloc::{MmapAlloc, OutOfCapacity};
 use seryu::bytes::BufMut;
 use seryu::os::{Socket, WriteError};
 use seryu::postgres::Encode;
 
-use crate::alloc::{self, Mmap};
-
 // ===== WriteBuf =====
 
 pub struct WriteBuf {
-    buf: Mmap<[MaybeUninit<u8>; Self::CAPACITY]>,
+    buf: Box<[MaybeUninit<u8>; Self::CAPACITY], MmapAlloc>,
     len: usize,
     off: usize,
 }
@@ -21,8 +19,9 @@ pub struct WriteBuf {
 impl WriteBuf {
     pub const CAPACITY: usize = 1024;
 
-    pub fn new() -> alloc::Result<WriteBuf> {
-        Mmap::array().map(|buf| Self { buf, len: 0, off: 0 })
+    pub fn new() -> Self {
+        let buf = Box::map(Box::new_uninit_in(MmapAlloc), |e| e.transpose());
+        Self { buf, len: 0, off: 0 }
     }
 
     pub fn clear(&mut self) {

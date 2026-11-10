@@ -3,7 +3,7 @@ use core::task::{self, Poll, ready};
 use core::{fmt, mem};
 
 use seryu::alloc::OutOfCapacity;
-use seryu::os::{ReadError, Socket, WriteError};
+use seryu::os::{ReadError, Socket, SocketError, WriteError};
 use seryu::postgres::backend::{BackendType as B, Message};
 use seryu::postgres::{Decode, Encode, backend, frontend};
 
@@ -21,19 +21,19 @@ pub struct Postgres {
 
 impl Postgres {
     #[allow(unused)]
-    pub fn connect_unix(path: &CStr) -> Result<Self, Error> {
-        Self::new(Socket::connect_unix(path)?)
+    pub fn connect_unix(path: &CStr) -> Result<Self, SocketError> {
+        Socket::connect_unix(path).map(Self::new)
     }
 
     #[allow(unused)]
-    pub fn connect_tcp(addr: [u8; 4], port: u16) -> Result<Self, Error> {
-        Self::new(Socket::connect_tcp(addr, port)?)
+    pub fn connect_tcp(addr: [u8; 4], port: u16) -> Result<Self, SocketError> {
+        Socket::connect_tcp(addr, port).map(Self::new)
     }
 
-    fn new(socket: Socket) -> Result<Self, Error> {
-        let read_buf = ReadBuf::new()?;
-        let write_buf = WriteBuf::new()?;
-        Ok(Self { socket, read_buf, write_buf })
+    fn new(socket: Socket) -> Self {
+        let read_buf = ReadBuf::new();
+        let write_buf = WriteBuf::new();
+        Self { socket, read_buf, write_buf }
     }
 }
 

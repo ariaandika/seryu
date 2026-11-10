@@ -3,10 +3,9 @@ use core::task::{Poll, ready};
 
 use genos::sys;
 use seryu::bytes::BufMut;
-use seryu::h1;
 use seryu::os::{Socket, WriteError};
+use seryu::{alloc, h1};
 
-use crate::alloc;
 use crate::error::Error;
 
 const SIZE: usize = alloc::PAGE_SIZE / 2;
