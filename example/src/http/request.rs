@@ -47,6 +47,18 @@ pub struct RequestData {
 }
 
 impl RequestData {
+    pub(super) fn scan(bytes: &mut [u8]) -> Option<&mut [u8]> {
+        let base = bytes.as_mut_ptr();
+
+        let mut bytes = &bytes[..];
+        while !h1::read_line(&mut bytes)?.is_empty() {}
+
+        unsafe {
+            let read = bytes.as_ptr().offset_from_unsigned(base);
+            Some(slice::from_raw_parts_mut(base, read))
+        }
+    }
+
     pub(super) fn parse(
         mut bytes: &[u8],
         request: &mut MaybeUninit<RequestData>,

@@ -6,10 +6,11 @@ use core::{mem, ops};
 
 use genos::{arch, mem as brk};
 use seryu::event::{Epoll, EventData};
+use seryu::os::Socket;
 
 use crate::error::Error;
-use crate::http::Hooks;
-use crate::shared::{Global, TaskId};
+use crate::http::{Handler, Hooks, Request};
+use crate::shared::TaskId;
 
 // ===== EventKind =====
 
@@ -63,21 +64,33 @@ impl ops::Deref for GlobalRt {
     }
 }
 
-impl Global for GlobalRt {
-    fn global() -> Self {
-        Self
-    }
-}
-
 impl Hooks for GlobalRt {
-    fn added(&mut self, id: TaskId, task: &crate::http::ClientTask) {
+    fn added(&mut self, id: TaskId, socket: &Socket) {
         self.poll
-            .add(&task.socket, EventKind::Client(id))
+            .add(socket, EventKind::Client(id))
             .expect("failed to add client fd");
     }
 
-    fn removed(&mut self, _: TaskId, task: &crate::http::ClientTask) {
-        let _ = self.poll.delete(&task.socket);
+    fn removed(&mut self, _: TaskId, socket: &Socket) {
+        let _ = self.poll.delete(socket);
+    }
+}
+
+// ===== AsyncHandler =====
+
+pub struct AsyncHandler<F>(F);
+
+impl<F> AsyncHandler<F> {
+    pub fn new(f: F) -> Self {
+        Self(f)
+    }
+}
+
+impl<F: Fn(Request) -> Fut, Fut: Future<Output = ()> + 'static> Handler for AsyncHandler<F> {
+    type Future = Fut;
+
+    fn handle(&self, req: Request) -> Self::Future {
+        (self.0)(req)
     }
 }
 

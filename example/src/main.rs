@@ -5,7 +5,7 @@ extern crate alloc;
 use alloc::boxed::Box;
 use core::pin;
 
-use crate::app::{Brk, EventKind, GlobalRt, Rt};
+use crate::app::{AsyncHandler, Brk, EventKind, GlobalRt, Rt};
 use crate::error::Error;
 use crate::http::{Clients, Request, Server};
 use crate::os::Signal;
@@ -17,25 +17,22 @@ mod os;
 // shared
 mod shared;
 
-// protocol
+// application
 mod http;
 mod pg;
-
-// application
 mod app;
 
 fn main() -> Result<(), Error> {
     let _ = pg::connect();
 
+    let signal = Signal::new()?;
+    let handler = AsyncHandler::new(request_handler);
     let mut events = Box::new_uninit_slice_in(128, Brk);
+    let mut server = Server::new([127, 0, 0, 1], 4040)?;
+    let mut clients = Clients::new(handler, GlobalRt)?;
 
     let pin = pin::pin!(Rt::new()?);
     pin.setup();
-
-    let signal = Signal::new()?;
-    let mut server = Server::new([127, 0, 0, 1], 4040)?;
-    let mut clients = Clients::<GlobalRt>::new()?;
-
     GlobalRt.poll.add(&signal, EventKind::Signal)?;
     GlobalRt.poll.add(&server, EventKind::Listener)?;
 

@@ -1,11 +1,5 @@
 use core::task::{RawWaker, RawWakerVTable, Waker};
 
-// ===== Global =====
-
-pub trait Global {
-    fn global() -> Self;
-}
-
 // ===== TaskId =====
 
 #[derive(Debug, Clone, Copy)]

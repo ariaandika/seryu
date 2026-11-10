@@ -8,40 +8,35 @@ use seryu::event::{Event, Interest};
 use seryu::os::Socket;
 
 use crate::error::Error;
+use crate::http::client::Handler;
 use crate::http::{ClientTask, Spawner};
-use crate::shared::{self, Global, TaskId};
+use crate::shared::{self, TaskId};
 
 const TASKS_CAP: usize = 16;
 
 // ===== Hooks =====
 
 pub trait Hooks {
-    fn added(&mut self, id: TaskId, task: &ClientTask);
+    fn added(&mut self, id: TaskId, socket: &Socket);
 
-    fn removed(&mut self, id: TaskId, task: &ClientTask);
+    fn removed(&mut self, id: TaskId, socket: &Socket);
 }
 
 // ===== Clients =====
 
-pub struct Clients<H> {
+pub struct Clients<F, H> {
     tasks: Box<[Task; TASKS_CAP], MmapAlloc>,
     len: usize,
     last: usize,
+    handler: F,
     hooks: H,
 }
 
-impl<H: Hooks + Global> Clients<H> {
-    pub fn new() -> Result<Self, AllocError> {
-        Self::from_parts(H::global())
-    }
-}
-
-impl<H: Hooks> Clients<H> {
-    pub fn from_parts(hooks: H) -> Result<Self, AllocError> {
+impl<F, H: Hooks> Clients<F, H> {
+    pub fn new(handler: F, hooks: H) -> Result<Self, AllocError> {
         // SAFETY: `Task` is valid with zeroed byte-pattern
         let tasks = unsafe { Box::new_zeroed_in(MmapAlloc).assume_init() };
-        // let tasks = unsafe { Mmap::zeroed()? };
-        Ok(Self { tasks, len: 0, last: 0, hooks })
+        Ok(Self { tasks, len: 0, last: 0, handler, hooks })
     }
 
     pub fn create(&mut self, socket: Socket) -> Result<(), Error> {
@@ -65,7 +60,7 @@ impl<H: Hooks> Clients<H> {
         // SAFETY: `task.is_none()`
         let slot = unsafe { task.as_task_uninit() };
         let client = ClientTask::initialize(socket, slot);
-        self.hooks.added(new_id, client);
+        self.hooks.added(new_id, client.socket());
 
         debug_assert!(task.is_some());
 
@@ -82,7 +77,7 @@ impl<H: Hooks> Clients<H> {
 
         // SAFETY: `slot.is_some()`
         let task = unsafe { slot.task_mut() };
-        self.hooks.removed(id, task);
+        self.hooks.removed(id, task.socket());
 
         // SAFETY: `slot.is_some()`
         unsafe { slot.drop_in_place(self.last) };
@@ -92,28 +87,12 @@ impl<H: Hooks> Clients<H> {
         self.last = idx;
     }
 
-    pub fn get_mut(&mut self, id: TaskId) -> Option<Pin<&mut ClientTask>> {
-        self.tasks
-            .get_mut(id.to_idx())
-            .map(|t| Pin::new(t.assert_task_mut()))
-    }
-}
-
-impl<H: Hooks> Spawner for &mut Clients<H> {
-    fn spawn(&mut self, socket: Socket) {
-        Clients::create(*self, socket).expect("failed to create client");
-    }
-}
-
-// ===== Future =====
-
-impl<H: Hooks> Clients<H> {
-    pub fn poll(&mut self, id: TaskId, event: &Event) {
-        let Some(mut pin_task) = self.get_mut(id) else {
+    pub fn poll(&mut self, id: TaskId, event: &Event) where F: Handler {
+        let Some(mut pin_task) = get_mut(&mut self.tasks, id) else {
             return;
         };
         let task = pin_task.as_mut().get_mut();
-        let interest = task.interest & event.interest();
+        let interest = task.interest() & event.interest();
 
         // prevent not interested event
         if !(interest.has(Interest::READ) | interest.has(Interest::WRITE)) {
@@ -121,15 +100,29 @@ impl<H: Hooks> Clients<H> {
         }
 
         // unset the emitted event
-        task.interest = (task.interest & event.interest()) ^ event.interest();
+        task.set_interest((task.interest() & event.interest()) ^ event.interest());
 
         let waker = shared::waker(task);
         let mut cx = Context::from_waker(&waker);
 
-        if pin_task.poll(&mut cx).is_ready() {
+        if pin_task.poll(&self.handler, &mut cx).is_ready() {
             self.delete(id)
         }
     }
+}
+
+impl<F, H: Hooks> Spawner for &mut Clients<F, H> {
+    fn spawn(&mut self, socket: Socket) {
+        Clients::create(*self, socket).expect("failed to create client");
+    }
+}
+
+// ===== getter/setter =====
+
+fn get_mut(tasks: &mut [Task; TASKS_CAP], id: TaskId) -> Option<Pin<&mut ClientTask>> {
+    tasks
+        .get_mut(id.to_idx())
+        .map(|t| Pin::new(t.assert_task_mut()))
 }
 
 // ===== Task =====
