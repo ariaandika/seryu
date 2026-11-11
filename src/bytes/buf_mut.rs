@@ -1,4 +1,5 @@
 use core::mem::{self, MaybeUninit};
+use core::slice;
 
 use crate::alloc::OutOfCapacity;
 
@@ -43,16 +44,28 @@ pub trait BufMut {
     }
 }
 
-impl BufMut for &mut &mut [u8] {
+impl<B: BufMut> BufMut for &mut B {
     #[inline]
     fn spare_mut(&mut self) -> &mut [MaybeUninit<u8>] {
-        unsafe { &mut *(**self as *mut [u8] as *mut [MaybeUninit<u8>]) }
+        B::spare_mut(*self)
     }
 
     #[inline]
     unsafe fn advance_mut(&mut self, count: usize) {
-        let (_, suff) = unsafe { mem::take(*self).split_at_mut_unchecked(count) };
-        **self = suff;
+        unsafe { B::advance_mut(*self, count) }
+    }
+}
+
+impl BufMut for &mut [u8] {
+    #[inline]
+    fn spare_mut(&mut self) -> &mut [MaybeUninit<u8>] {
+        unsafe { slice::from_raw_parts_mut(self.as_mut_ptr().cast(), self.len()) }
+    }
+
+    #[inline]
+    unsafe fn advance_mut(&mut self, count: usize) {
+        let (_, suff) = unsafe { mem::take(self).split_at_mut_unchecked(count) };
+        *self = suff;
     }
 }
 
@@ -66,18 +79,5 @@ impl BufMut for &mut [MaybeUninit<u8>] {
     unsafe fn advance_mut(&mut self, count: usize) {
         let (_, suff) = unsafe { mem::take(self).split_at_mut_unchecked(count) };
         *self = suff;
-    }
-}
-
-impl BufMut for &mut &mut [MaybeUninit<u8>] {
-    #[inline]
-    fn spare_mut(&mut self) -> &mut [MaybeUninit<u8>] {
-        self
-    }
-
-    #[inline]
-    unsafe fn advance_mut(&mut self, count: usize) {
-        let (_, suff) = unsafe { mem::take(*self).split_at_mut_unchecked(count) };
-        **self = suff;
     }
 }
