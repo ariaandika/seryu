@@ -5,14 +5,14 @@ extern crate alloc;
 use alloc::boxed::Box;
 use core::pin;
 
+use seryu::os::Signal;
+
 use crate::app::{AsyncHandler, Brk, EventKind, GlobalRt, Rt};
 use crate::error::Error;
 use crate::http::{Clients, Request, Server};
-use crate::os::Signal;
 
 // OS
 mod error;
-mod os;
 
 // shared
 mod shared;
@@ -25,7 +25,7 @@ mod app;
 fn main() -> Result<(), Error> {
     let _ = pg::connect();
 
-    let signal = Signal::new()?;
+    let signal = Signal::new_term()?;
     let handler = AsyncHandler::new(request_handler);
     let mut events = Box::new_uninit_slice_in(128, Brk);
     let mut server = Server::new([127, 0, 0, 1], 4040)?;
@@ -46,11 +46,7 @@ fn main() -> Result<(), Error> {
             match event.data() {
                 Kind::Listener => server.poll(&mut clients),
                 Kind::Client(id) => clients.poll(id, event),
-                Kind::Signal => {
-                    if signal.read()?.is_some() {
-                        return Ok(());
-                    }
-                }
+                Kind::Signal => return Ok(()),
             }
         }
     }
