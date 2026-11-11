@@ -3,7 +3,7 @@ use core::task::Poll;
 use genos::fd::{AsFd, BorrowedFd};
 use seryu::os::Socket;
 
-use crate::error::Error;
+use crate::shared::{Error, Spawner};
 
 // ===== ServerTask =====
 
@@ -25,12 +25,8 @@ impl Server {
 
 // ===== Server Listener =====
 
-pub trait Spawner {
-    fn spawn(&mut self, socket: Socket);
-}
-
 impl Server {
-    pub fn poll<S: Spawner>(&mut self, mut spawner: S) {
+    pub fn execute<S: Spawner>(&mut self, mut spawner: S) {
         loop {
             match self.listener.poll_accept() {
                 Poll::Ready(Ok(socket)) => spawner.spawn(socket),

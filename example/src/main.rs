@@ -3,50 +3,55 @@
 extern crate alloc;
 
 use alloc::boxed::Box;
-use core::pin;
 
 use seryu::os::Signal;
 
-use crate::app::{AsyncHandler, Brk, EventKind, GlobalRt, Rt};
-use crate::error::Error;
-use crate::http::{Clients, Request, Server};
-
-// OS
-mod error;
+use crate::app::{AsyncHandler, Brk, EventKind, GlobalRt, Rt, Server};
+use crate::http::{Clients, Request};
+use crate::shared::Error;
 
 // shared
+mod error {
+    pub use super::shared::Error;
+}
 mod shared;
 
-// application
+// protocol
 mod http;
 mod pg;
+
+// application
 mod app;
 
 fn main() -> Result<(), Error> {
     let _ = pg::connect();
 
-    let signal = Signal::new_term()?;
+    // application
     let handler = AsyncHandler::new(request_handler);
-    let mut events = Box::new_uninit_slice_in(128, Brk);
+
+    // tasks
+    let signal = Signal::new_term()?;
     let mut server = Server::new([127, 0, 0, 1], 4040)?;
     let mut clients = Clients::new(handler, GlobalRt)?;
 
-    let pin = pin::pin!(Rt::new()?);
-    pin.setup();
-    GlobalRt.poll.add(&signal, EventKind::Signal)?;
-    GlobalRt.poll.add(&server, EventKind::Listener)?;
+    // buffer
+    let mut events = Box::new_uninit_slice_in(128, Brk);
+
+    let rt = Rt::new()?;
+    rt.poll.add(&signal, EventKind::Signal)?;
+    rt.poll.add(&server, EventKind::Listener)?;
+    rt.setup();
 
     loop {
         // ===== Wait for Events =====
-        let events = GlobalRt.poll.wait(&mut events)?;
+        let events = rt.poll.wait(&mut events)?;
 
         // ===== Schedule Tasks =====
         for event in events {
-            use EventKind as Kind;
             match event.data() {
-                Kind::Listener => server.poll(&mut clients),
-                Kind::Client(id) => clients.poll(id, event),
-                Kind::Signal => return Ok(()),
+                EventKind::Listener => server.execute(&mut clients),
+                EventKind::Client(id) => clients.execute(id, event),
+                EventKind::Signal => return Ok(()),
             }
         }
     }

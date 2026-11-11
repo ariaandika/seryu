@@ -7,10 +7,9 @@ use seryu::alloc::{MmapAlloc, OutOfCapacity};
 use seryu::event::{Event, Interest};
 use seryu::os::Socket;
 
-use crate::error::Error;
-use crate::http::client::Handler;
-use crate::http::{ClientTask, Spawner};
-use crate::shared::{self, TaskId};
+use crate::app::{self, TaskId};
+use crate::http::{ClientTask, Handler};
+use crate::shared::{Error, Spawner};
 
 const TASKS_CAP: usize = 16;
 
@@ -87,7 +86,7 @@ impl<F, H: Hooks> Clients<F, H> {
         self.last = idx;
     }
 
-    pub fn poll(&mut self, id: TaskId, event: &Event) where F: Handler {
+    pub fn execute(&mut self, id: TaskId, event: &Event) where F: Handler {
         let Some(mut pin_task) = get_mut(&mut self.tasks, id) else {
             return;
         };
@@ -102,7 +101,7 @@ impl<F, H: Hooks> Clients<F, H> {
         // unset the emitted event
         task.set_interest((task.interest() & event.interest()) ^ event.interest());
 
-        let waker = shared::waker(task);
+        let waker = app::waker(task);
         let mut cx = Context::from_waker(&waker);
 
         if pin_task.poll(&self.handler, &mut cx).is_ready() {
