@@ -6,8 +6,8 @@ use alloc::boxed::Box;
 
 use seryu::os::Signal;
 
-use crate::app::{AsyncHandler, Brk, EventKind, GlobalRt, Rt, Server};
-use crate::http::{Clients, Request};
+use crate::app::{Brk, EventKind, Rt, Server};
+use crate::http::{ClientExecutor, Clients, Request, handler_fn};
 use crate::shared::Error;
 
 // shared
@@ -26,16 +26,14 @@ mod app;
 fn main() -> Result<(), Error> {
     let _ = pg::connect();
 
-    // application
-    let handler = AsyncHandler::new(request_handler);
+    // buffer
+    let clients = Clients::new(handler_fn(request_handler));
+    let mut events = Box::new_uninit_slice_in(128, Brk);
 
     // tasks
     let signal = Signal::new_term()?;
     let mut server = Server::new([127, 0, 0, 1], 4040)?;
-    let mut clients = Clients::new(handler, GlobalRt)?;
-
-    // buffer
-    let mut events = Box::new_uninit_slice_in(128, Brk);
+    let mut clients = ClientExecutor::new(clients);
 
     let rt = Rt::new()?;
     rt.poll.add(&signal, EventKind::Signal)?;
@@ -50,7 +48,7 @@ fn main() -> Result<(), Error> {
         for event in events {
             match event.data() {
                 EventKind::Listener => server.execute(&mut clients),
-                EventKind::Client(id) => clients.execute(id, event),
+                EventKind::Client(id) => clients.execute(id, event.interest()),
                 EventKind::Signal => return Ok(()),
             }
         }

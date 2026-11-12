@@ -1,6 +1,5 @@
 //! Application domain.
 pub use alloc::Brk;
-pub use handler::AsyncHandler;
 
 pub use waker::waker;
 pub use event::EventKind;
@@ -15,7 +14,6 @@ mod alloc;
 
 // ===== trait implementation =====
 
-mod handler;
 mod waker;
 mod event;
 
