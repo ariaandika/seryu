@@ -2,8 +2,8 @@ use core::mem::MaybeUninit;
 use core::pin::Pin;
 use core::task::{Context, Poll, ready};
 
+use genos::fd::{AsFd, BorrowedFd};
 use seryu::alloc::MmapAlloc;
-use seryu::event::Interest;
 use seryu::os::Socket;
 
 use crate::client::{Handler, ReadBuf, Writer, write};
@@ -28,7 +28,6 @@ pub struct ClientFuture<H: Handler> {
 
 struct State {
     socket: Socket,
-    interest: Interest,
     phase: Phase,
 }
 
@@ -42,7 +41,7 @@ enum Phase {
 impl<H: Handler> ClientFuture<H> {
     pub(super) fn new(socket: Socket, handler: H) -> Self {
         Self {
-            state: State { socket, interest: Interest::READ, phase: Phase::ReadRequest },
+            state: State { socket, phase: Phase::ReadRequest },
             handler,
             reader: ReadBuf::new(),
             writer: Writer::new(),
@@ -53,25 +52,21 @@ impl<H: Handler> ClientFuture<H> {
         }
     }
 
-    pub(super) fn interest(&self) -> Interest {
-        self.state.interest
-    }
-
-    pub(super) fn set_interest(&mut self, interest: Interest) {
-        self.state.interest = interest;
-    }
-
     pub(super) fn socket(&self) -> &Socket {
         &self.state.socket
     }
 }
 
+impl<H: Handler> AsFd for ClientFuture<H> {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.state.socket.as_fd()
+    }
+}
+
 // ===== poll entry point =====
 
-impl<H: Handler> Future for ClientFuture<H> {
-    type Output = Result<(), Error>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+impl<H: Handler> ClientFuture<H> {
+    pub(super) fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
         let me = unsafe { self.get_unchecked_mut() };
         let state = &mut me.state;
 
@@ -94,8 +89,7 @@ impl<H: Handler> Future for ClientFuture<H> {
                                 continue;
                             }
                             Poll::Pending => {
-                                // register read interest
-                                state.interest = state.interest | Interest::READ;
+                                // no data available,
                                 // if necessary, reset the read offset
                                 me.reader.backshift(me.read_buf.as_mut_slice());
                                 return Poll::Pending;
@@ -135,7 +129,6 @@ impl<H: Handler> Future for ClientFuture<H> {
                         .is_pending()
                     {
                         // TODO: sync "write interest" with "epoll write interest"
-                        state.interest = state.interest | Interest::WRITE;
                         return Poll::Pending;
                     }
 

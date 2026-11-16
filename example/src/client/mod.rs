@@ -1,16 +1,12 @@
 pub use handler::{Handler, handler_fn};
-pub use collection::Clients;
-pub use executor::ClientExecutor;
+pub use manager::ClientManager;
 
-use traits::{Storage, Task};
 use read::ReadBuf;
 use write::Writer;
 
 use future::ClientFuture;
-use task::ClientTask;
 
 // Abstraction
-mod traits;
 mod handler;
 
 // IO
@@ -19,8 +15,6 @@ mod write;
 
 // State
 mod future;
-mod task;
-mod collection;
 
-// Behavior
-mod executor;
+// Manager
+mod manager;

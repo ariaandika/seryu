@@ -1,4 +1,7 @@
-#![feature(allocator_ext, maybe_uninit_uninit_array_transpose)]
+#![feature(
+    allocator_ext, // fallible allocation, Box::new_uninit_slice_in
+    maybe_uninit_uninit_array_transpose, // MaybeUninit::transpose
+)]
 #![allow(clippy::module_inception)]
 extern crate alloc;
 
@@ -7,7 +10,7 @@ use alloc::boxed::Box;
 use seryu::os::Signal;
 
 use crate::app::{Brk, EventKind, Rt, Server};
-use crate::client::{ClientExecutor, Clients, handler_fn};
+use crate::client::{ClientManager, handler_fn};
 use crate::http::Request;
 use crate::shared::Error;
 
@@ -29,13 +32,13 @@ fn main() -> Result<(), Error> {
     let _ = pg::connect();
 
     // buffer
-    let clients = Clients::new(handler_fn(request_handler));
     let mut events = Box::new_uninit_slice_in(128, Brk);
 
-    // tasks
+    // ===== Domain =====
+
     let signal = Signal::new_term()?;
     let mut server = Server::new([127, 0, 0, 1], 4040)?;
-    let mut clients = ClientExecutor::new(clients);
+    let mut clients = ClientManager::new(handler_fn(request_handler));
 
     let rt = Rt::new()?;
     rt.poll.add(&signal, EventKind::Signal)?;
@@ -50,7 +53,7 @@ fn main() -> Result<(), Error> {
         for event in events {
             match event.data() {
                 EventKind::Listener => server.execute(&mut clients),
-                EventKind::Client(id) => clients.execute(id, event.interest()),
+                EventKind::Client(id) => clients.poll(id),
                 EventKind::Signal => return Ok(()),
             }
         }
