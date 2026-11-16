@@ -6,7 +6,7 @@ use seryu::event::Interest;
 use seryu::os::Socket;
 
 use crate::app;
-use crate::http::{ClientFuture, Handler, Task};
+use crate::client::{ClientFuture, Handler, Task};
 
 // ===== ClientTask =====
 

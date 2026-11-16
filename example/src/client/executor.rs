@@ -2,7 +2,7 @@ use seryu::event::Interest;
 use seryu::os::Socket;
 
 use crate::app::{EventKind, GlobalRt, TaskId};
-use crate::http::{Storage, Task};
+use crate::client::{Storage, Task};
 use crate::shared::Spawner;
 
 // ===== ClientExecutor =====

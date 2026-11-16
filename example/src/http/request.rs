@@ -2,7 +2,8 @@ use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 use core::slice;
 
-use seryu::h1;
+use seryu::bytes::Buf;
+use seryu::h1::{self, ParseError};
 
 const MAX_HEADERS: usize = 24;
 
@@ -14,7 +15,10 @@ pub struct Request {
 }
 
 impl Request {
-    pub(super) fn new(data: &RequestData) -> Self {
+    /// # Safety
+    ///
+    /// `data` must be valid for the entire lifetime of this struct.
+    pub unsafe fn new(data: &RequestData) -> Self {
         Self { data: NonNull::from_ref(data) }
     }
 
@@ -47,22 +51,32 @@ pub struct RequestData {
 }
 
 impl RequestData {
-    pub(super) fn scan(bytes: &mut [u8]) -> Option<&mut [u8]> {
-        let base = bytes.as_mut_ptr();
+    pub fn read<'a, B: Buf<'a>>(
+        mut bytes: B,
+        request: &'a mut MaybeUninit<RequestData>,
+    ) -> Result<Option<&'a mut RequestData>, ParseError> {
+        let Some(req_bytes) = Self::scan(bytes.as_bytes()) else {
+            return Ok(None);
+        };
+        bytes.advance(req_bytes.len());
+        Self::parse(req_bytes, request).map(Some)
+    }
 
-        let mut bytes = &bytes[..];
+    fn scan(mut bytes: &[u8]) -> Option<&[u8]> {
+        let base = bytes.as_ptr();
+
         while !h1::read_line(&mut bytes)?.is_empty() {}
 
         unsafe {
             let read = bytes.as_ptr().offset_from_unsigned(base);
-            Some(slice::from_raw_parts_mut(base, read))
+            Some(slice::from_raw_parts(base, read))
         }
     }
 
-    pub(super) fn parse(
+    fn parse<'a>(
         mut bytes: &[u8],
-        request: &mut MaybeUninit<RequestData>,
-    ) -> Result<(), h1::ParseError> {
+        request: &'a mut MaybeUninit<RequestData>,
+    ) -> Result<&'a mut RequestData, h1::ParseError> {
         // find request line delimiter
         let Some(line) = h1::read_line(&mut bytes) else {
             return Err(h1::ParseError::InsufficientBytes);
@@ -104,6 +118,7 @@ impl RequestData {
             *len += 1;
         }
 
-        Ok(())
+        // SAFETY: all fields initialized
+        Ok(unsafe { request.assume_init_mut() })
     }
 }

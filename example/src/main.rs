@@ -7,7 +7,8 @@ use alloc::boxed::Box;
 use seryu::os::Signal;
 
 use crate::app::{Brk, EventKind, Rt, Server};
-use crate::http::{ClientExecutor, Clients, Request, handler_fn};
+use crate::client::{ClientExecutor, Clients, handler_fn};
+use crate::http::Request;
 use crate::shared::Error;
 
 // shared
@@ -22,6 +23,7 @@ mod pg;
 
 // application
 mod app;
+mod client;
 
 fn main() -> Result<(), Error> {
     let _ = pg::connect();

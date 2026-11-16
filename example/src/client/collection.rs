@@ -6,7 +6,7 @@ use seryu::alloc::MmapAlloc;
 use seryu::os::Socket;
 
 use crate::app::TaskId;
-use crate::http::{ClientTask, Handler, traits};
+use crate::client::{ClientTask, Handler, traits};
 
 const TASKS_CAP: usize = 16;
 
@@ -95,6 +95,7 @@ impl<H: Handler + Clone + Unpin> traits::Storage for Clients<H> {
             // SAFETY: the pointer is from a reference
             ptr::write(entry, Entry::None(self.last_id));
         }
+        self.last_id = id;
     }
 }
 

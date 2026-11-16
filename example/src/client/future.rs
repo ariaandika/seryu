@@ -6,7 +6,8 @@ use seryu::alloc::MmapAlloc;
 use seryu::event::Interest;
 use seryu::os::Socket;
 
-use crate::http::{Handler, ReadBuf, Request, RequestData, Writer, write};
+use crate::client::{Handler, ReadBuf, Writer, write};
+use crate::http::{Request, RequestData};
 use crate::shared::Error;
 
 // ===== Task =====
@@ -77,10 +78,10 @@ impl<H: Handler> Future for ClientFuture<H> {
         loop {
             match &mut state.phase {
                 Phase::ReadRequest => {
-                    let bytes = me.reader.as_mut_bytes(me.read_buf.as_mut_slice());
+                    let mut bytes = &me.reader.as_mut_bytes(me.read_buf.as_mut_slice())[..];
+                    let base = bytes.as_ptr();
 
-                    // scan for request header
-                    let Some(req_bytes) = RequestData::scan(bytes) else {
+                    let Some(request) = RequestData::read(&mut bytes, &mut me.request)? else {
                         // no request found, read(2) for request
                         match me
                             .reader
@@ -103,14 +104,11 @@ impl<H: Handler> Future for ClientFuture<H> {
                     };
 
                     // request found, mark the bytes as read
-                    let read = req_bytes.len();
+                    let read = unsafe { bytes.as_ptr().offset_from_unsigned(base) };
                     me.reader.advance(read);
 
-                    // parse the request
-                    RequestData::parse(req_bytes, &mut me.request)?;
-                    let request = Request::new(unsafe { me.request.assume_init_ref() });
-
                     // call the handler
+                    let request = unsafe { Request::new(request) };
                     me.future.write(me.handler.handle(request));
 
                     state.phase = Phase::Handler;
