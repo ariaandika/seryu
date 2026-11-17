@@ -1,23 +1,34 @@
-#![feature(
-    allocator_ext, // fallible allocation, Box::new_uninit_slice_in
-    maybe_uninit_uninit_array_transpose, // MaybeUninit::transpose
-)]
+#![no_std]
+#![no_main]
 #![allow(clippy::module_inception)]
-extern crate alloc;
+// fallible allocation, Box::new_uninit_slice_in
+#![feature(allocator_ext)]
+// MaybeUninit::transpose
+#![feature(maybe_uninit_uninit_array_transpose)]
+// ByteStr
+#![feature(byte_str)]
 
-use alloc::boxed::Box;
+extern crate alloc as core_alloc;
+
+use core::byte_str::ByteStr;
 
 use seryu::os::Signal;
 
-use crate::app::{Brk, EventKind, Rt, Server};
+use crate::alloc::{Box, Brk};
+use crate::app::{EventKind, Rt, Server};
 use crate::client::{ClientManager, handler_fn};
 use crate::http::Request;
 use crate::shared::Error;
 
-// shared
-mod error {
-    pub use super::shared::Error;
+macro_rules! eprintln {
+    ($($tt:tt)*) => {
+        crate::log::error!($($tt)*)
+    };
 }
+
+// shared
+mod alloc;
+mod log;
 mod shared;
 
 // protocol
@@ -57,16 +68,14 @@ fn main() -> Result<(), Error> {
                 EventKind::Signal => return Ok(()),
             }
         }
+
+        log::Stdout::flush();
     }
 }
 
 async fn request_handler(request: Request) {
-    println!(
-        "{} {}",
-        String::from_utf8_lossy(request.method()),
-        String::from_utf8_lossy(request.target())
-    );
+    log::info!("{} {}", ByteStr::new(request.method()), ByteStr::new(request.target()));
     for header in request.headers() {
-        println!("{header:?}");
+        log::info!("{header:?}");
     }
 }

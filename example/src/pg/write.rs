@@ -1,6 +1,7 @@
 use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
 
+use core_alloc::boxed::Box;
 use seryu::alloc::{MmapAlloc, OutOfCapacity};
 use seryu::bytes::BufMut;
 use seryu::os::{Socket, WriteError};

@@ -3,8 +3,9 @@ use core::{mem, pin};
 
 use seryu::postgres::{Columns, backend, frontend};
 
-use crate::error::Error;
+use crate::log;
 use crate::pg::Postgres;
+use crate::shared::Error;
 
 // ===== Query =====
 
@@ -102,9 +103,11 @@ impl<'a, 'q, 'c> Future for Fetch<'a, 'q, 'c> {
                             B::ReadyForQuery => break,
                             B::PortalSuspended => todo!(),
                             ty => {
-                                return Poll::Ready(Err(
-                                    format!("unexpected message: {:?}", ty).into()
-                                ));
+                                return Poll::Ready(Err(format_args!(
+                                    "unexpected message: {:?}",
+                                    ty,
+                                )
+                                .into()));
                             }
                         }
                     }
@@ -160,12 +163,12 @@ pub fn insert(pg: &mut Postgres) -> Result<(), Error> {
             B::CommandComplete => break,
             B::DataRow => {
                 for col in msg.decode::<backend::DataRow>()? {
-                    println!("{col:?}");
+                    log::info!("{col:?}");
                 }
             }
             B::EmptyQueryResponse => (),
             B::PortalSuspended => todo!(),
-            ty => return Err(format!("unexpected message: {:?}", ty).into()),
+            ty => return Err(format_args!("unexpected message: {:?}", ty).into()),
         }
     }
 

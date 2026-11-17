@@ -2,7 +2,8 @@ use core::{pin, task};
 
 pub(crate) use postgres::Postgres;
 
-use crate::error::Error;
+use crate::log;
+use crate::shared::Error;
 
 mod read;
 mod write;
@@ -28,17 +29,17 @@ async fn connect_inner() -> Result<(), Error> {
     let mut query = query::Query::new("s1", "p1", "SELECT * FROM protocols");
 
     while let Some(cols) = query.fetch(&mut conn).await? {
-        println!("query 1: {cols:?}");
+        log::info!("query 1: {cols:?}");
     }
 
     let mut query = query::Query::new("s1", "p1", "SELECT *, 'nice' FROM protocols");
 
     while let Some(cols) = query.fetch(&mut conn).await? {
-        println!("query 2: {cols:?}");
+        log::info!("query 2: {cols:?}");
     }
 
     let res = query::insert(&mut conn);
-    println!("insert query: {res:?}");
+    log::info!("insert query: {res:?}");
 
     Ok(())
 }

@@ -1,5 +1,6 @@
 use core::mem::MaybeUninit;
 
+use core_alloc::boxed::Box;
 use seryu::alloc::MmapAlloc;
 
 use crate::http::RequestData;

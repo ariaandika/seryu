@@ -2,6 +2,7 @@ use core::mem::MaybeUninit;
 use core::slice;
 use core::task::{Context, Poll};
 
+use core_alloc::boxed::Box;
 use seryu::alloc::MmapAlloc;
 use seryu::bytes::Buf;
 use seryu::os::{ReadError, Socket};

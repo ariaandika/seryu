@@ -5,8 +5,8 @@ use seryu::alloc::OutOfCapacity;
 use seryu::os::{ReadError, WriteError};
 use seryu::postgres::{backend, frontend};
 
-use crate::error::Error;
 use crate::pg::Postgres;
+use crate::shared::Error;
 
 // ===== Query =====
 

@@ -7,9 +7,10 @@ use seryu::os::{ReadError, Socket, SocketError, WriteError};
 use seryu::postgres::backend::{BackendType as B, Message};
 use seryu::postgres::{Decode, Encode, backend, frontend};
 
-use crate::error::Error;
+use crate::log;
 use crate::pg::read::ReadBuf;
 use crate::pg::write::WriteBuf;
+use crate::shared::Error;
 
 pub struct Postgres {
     socket: Socket,
@@ -59,7 +60,7 @@ impl Postgres {
             match msg.ty() {
                 B::ErrorResponse => return Poll::Ready(as_error(msg)),
                 B::NoticeResponse => {
-                    println!("notice: {}", msg.decode::<backend::NoticeResponse>().unwrap())
+                    log::info!("notice: {}", msg.decode::<backend::NoticeResponse>().unwrap())
                 }
                 B::ParameterStatus => {} // TODO: pg: parameter status
                 _ => {
@@ -87,7 +88,7 @@ impl Postgres {
             match msg.ty() {
                 B::ErrorResponse => return as_error(msg),
                 B::NoticeResponse => {
-                    println!("notice: {}", msg.decode::<backend::NoticeResponse>().unwrap());
+                    log::info!("notice: {}", msg.decode::<backend::NoticeResponse>().unwrap());
                     continue;
                 }
                 B::ParameterStatus => continue, // TODO: pg: parameter status
@@ -137,6 +138,6 @@ impl fmt::Debug for Postgres {
 // ===== helpers =====
 
 fn as_error<T>(msg: Message) -> Result<T, Error> {
-    println!("db error: {:#?}", msg.decode::<backend::ErrorResponse>().unwrap());
+    log::error!("db error: {:#?}", msg.decode::<backend::ErrorResponse>().unwrap());
     Err(Error)
 }
