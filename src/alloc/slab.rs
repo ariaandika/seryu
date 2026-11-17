@@ -1,14 +1,17 @@
 //! [`Slab`] associated types.
-use core::ptr::NonNull;
-use core::{fmt, hint, mem};
+use core::alloc::{Allocator, Layout};
+use core::mem::MaybeUninit;
+use core::{hint, mem, ptr};
+
+use core_alloc::alloc::{Global, handle_alloc_error};
+use core_alloc::boxed::Box;
 
 // ===== Slab =====
 
-pub struct Slab<T> {
-    entry: NonNull<Entry<T>>,
+pub struct Slab<T, A: Allocator = Global> {
+    entries: Box<[MaybeUninit<Entry<T>>], A>,
     len: usize,
-    cap: usize,
-    last_remove: usize,
+    next_key: usize,
 }
 
 enum Entry<T> {
@@ -16,135 +19,110 @@ enum Entry<T> {
     None(usize),
 }
 
-impl<T> Slab<T> {
-    /// # Safety
-    ///
-    /// See [`from_raw_parts_mut`][1].
-    ///
-    /// Additionally, `ptr` must be aligned of `T`.
-    ///
-    /// [1]: core::slice::from_raw_parts_mut
-    #[inline]
-    pub const unsafe fn from_buf(ptr: *mut u8, cap: usize) -> Self {
-        Self {
-            entry: unsafe { NonNull::new_unchecked(ptr.cast()) },
-            len: 0,
-            cap: cap / size_of::<T>(),
-            last_remove: 0,
-        }
-    }
+// `Box::new_uninit_slice_in` gatekeeped by `#![feature(allocator_ext)]`
+fn box_slice<T, A: Allocator>(cap: usize, alloc: A) -> Box<[MaybeUninit<T>], A> {
+    let layout = Layout::array::<T>(cap).expect("capacity overflow");
+    let Ok(ok) = alloc.allocate(layout) else { handle_alloc_error(layout) };
+    debug_assert_eq!(ok.len(), cap * size_of::<T>());
+    // SAFETY: eat shit
+    unsafe { Box::from_non_null_in(ptr::NonNull::slice_from_raw_parts(ok.cast(), cap), alloc) }
+}
 
+impl<T, A: Allocator> Slab<T, A> {
     #[inline]
-    pub const fn as_ptr(&self) -> *const u8 {
-        self.entry.as_ptr().cast()
-    }
-
-    #[inline]
-    pub const fn as_non_null(&mut self) -> NonNull<u8> {
-        self.entry.cast()
+    pub fn new(cap: usize, alloc: A) -> Self {
+        Self { entries: box_slice(cap, alloc), len: 0, next_key: 0 }
     }
 
     #[inline]
     pub const fn peek_key(&self) -> usize {
-        self.last_remove
+        self.next_key
     }
 
     #[inline]
-    pub fn insert(&mut self, value: T) -> Result<usize, InsertError<T>> {
-        if self.len == self.cap {
-            return Err(InsertError { value });
-        }
+    pub fn insert(&mut self, value: T) -> Result<usize, T> {
+        let Some(entry) = self.entries.get_mut(self.next_key) else {
+            return Err(value);
+        };
 
-        let target_ptr = unsafe { self.entry.add(self.last_remove) };
-        let key = self.last_remove;
+        let new_entry = Entry::Some(value);
+        let key = self.next_key;
 
-        self.last_remove = if self.last_remove == self.len {
-            // appending
-            unsafe { target_ptr.write(Entry::Some(value)) };
+        if self.next_key == self.len {
+            // appending, entry is not yet initialized
+            entry.write(new_entry);
             self.len += 1;
-            self.len
+            self.next_key = self.len;
         } else {
-            // recycling slot
-            let old_entry = unsafe { target_ptr.replace(Entry::Some(value)) };
+            // SAFETY: recycling slot, entry is initialized
+            let entry = unsafe { entry.assume_init_mut() };
 
-            let Entry::None(next_delete) = old_entry else {
-                unreachable!();
+            let Entry::None(next_key) = mem::replace(entry, new_entry) else {
+                unreachable!("slab internal error");
             };
-            next_delete
+            self.next_key = next_key;
         };
 
         Ok(key)
     }
 
     #[inline]
-    pub const fn get(&self, key: usize) -> Option<&T> {
-        if key < self.len {
-            match unsafe { self.entry.add(key).as_ref() } {
-                Entry::Some(ok) => Some(ok),
-                Entry::None(_) => None,
-            }
-        } else {
-            None
+    pub fn get(&self, key: usize) -> Option<&T> {
+        debug_assert!(self.len <= self.entries.len());
+        if key >= self.len {
+            return None;
+        }
+        let entry = unsafe { self.entries.get_unchecked(key).assume_init_ref() };
+        match entry {
+            Entry::Some(ok) => Some(ok),
+            Entry::None(_) => None,
         }
     }
 
-    #[inline]
-    pub const fn get_mut(&mut self, key: usize) -> Option<&mut T> {
-        if key < self.len {
-            match unsafe { self.entry.add(key).as_mut() } {
-                Entry::Some(ok) => Some(ok),
-                Entry::None(_) => None,
-            }
-        } else {
-            None
+    fn entry_mut(&mut self, key: usize) -> Option<&mut Entry<T>> {
+        debug_assert!(self.len <= self.entries.len());
+        if key >= self.len {
+            return None;
         }
+        Some(unsafe { self.entries.get_unchecked_mut(key).assume_init_mut() })
+    }
+
+    #[inline]
+    pub fn get_mut(&mut self, key: usize) -> Option<&mut T> {
+        self.entry_mut(key).and_then(|e| match e {
+            Entry::Some(ok) => Some(ok),
+            Entry::None(_) => None,
+        })
     }
 
     #[inline]
     pub fn remove(&mut self, key: usize) -> Option<T> {
-        if key >= self.len {
-            return None;
-        }
-        let target = unsafe { self.entry.add(key).as_mut() };
-        if matches!(target, Entry::None(_)) {
+        let free_entry = Entry::None(self.next_key);
+        let entry = self.entry_mut(key)?;
+        let Entry::Some(_) = entry else {
             // dangling key
             return None;
-        }
-        let Entry::Some(ok) = mem::replace(target, Entry::None(self.last_remove)) else {
+        };
+        let Entry::Some(ok) = mem::replace(entry, free_entry) else {
             unsafe { hint::unreachable_unchecked() }
         };
-        self.last_remove = key;
+        self.next_key = key;
         Some(ok)
     }
-}
-
-// ===== Error =====
-
-/// An error that occur if there is not enough capacity when inserting slab entry.
-pub struct InsertError<T> {
-    value: T,
-}
-
-impl<T> InsertError<T> {
-    #[inline]
-    pub fn new(value: T) -> Self {
-        Self { value }
-    }
 
     #[inline]
-    pub fn into_value(self) -> T {
-        self.value
-    }
-}
-
-impl<T> fmt::Debug for InsertError<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("InsertFailed").finish_non_exhaustive()
-    }
-}
-
-impl<T> fmt::Display for InsertError<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "failed to insert slab entry: insufficient capacity")
+    pub fn remove_in_place(&mut self, key: usize) -> Option<()> {
+        let free_entry = Entry::None(self.next_key);
+        let entry = self.entry_mut(key)?;
+        let Entry::Some(value) = entry else {
+            // dangling key
+            return None;
+        };
+        unsafe {
+            ptr::drop_in_place(value);
+            ptr::write(entry, free_entry);
+        }
+        self.next_key = key;
+        Some(())
     }
 }

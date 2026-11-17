@@ -2,6 +2,8 @@
 #![no_std]
 #![allow(clippy::module_inception, clippy::new_without_default, clippy::len_without_is_empty)]
 
+extern crate alloc as core_alloc;
+
 pub mod alloc;
 pub mod event;
 pub mod os;
