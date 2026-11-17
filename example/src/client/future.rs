@@ -3,32 +3,23 @@ use core::pin::Pin;
 use core::task::{Context, Poll, ready};
 
 use genos::fd::{AsFd, BorrowedFd};
-use seryu::alloc::MmapAlloc;
 use seryu::os::Socket;
 
-use crate::client::{Handler, ReadBuf, Writer, write};
+use crate::client::{BufferHandle, Handler, ReadBuf, Writer, write};
 use crate::http::{Request, RequestData};
 use crate::shared::Error;
 
 // ===== Task =====
 
-type Mmap<T> = Box<T, MmapAlloc>;
-
 pub struct ClientFuture<H: Handler> {
-    state: State,
+    socket: Socket,
+    phase: Phase,
     handler: H,
     reader: ReadBuf,
     writer: Writer,
 
     future: MaybeUninit<H::Future>,
-    request: Mmap<MaybeUninit<RequestData>>,
-    read_buf: Mmap<[MaybeUninit<u8>; 2048]>,
-    write_buf: Mmap<[MaybeUninit<u8>; 1024]>,
-}
-
-struct State {
-    socket: Socket,
-    phase: Phase,
+    buffer: BufferHandle,
 }
 
 enum Phase {
@@ -39,27 +30,26 @@ enum Phase {
 }
 
 impl<H: Handler> ClientFuture<H> {
-    pub(super) fn new(socket: Socket, handler: H) -> Self {
+    pub(super) fn new(socket: Socket, handler: H, buffer: BufferHandle) -> Self {
         Self {
-            state: State { socket, phase: Phase::ReadRequest },
+            socket,
+            phase: Phase::ReadRequest,
             handler,
             reader: ReadBuf::new(),
             writer: Writer::new(),
             future: MaybeUninit::uninit(),
-            request: Box::new_in(MaybeUninit::uninit(), MmapAlloc),
-            read_buf: Box::new_in([const { MaybeUninit::uninit() }; _], MmapAlloc),
-            write_buf: Box::new_in([const { MaybeUninit::uninit() }; _], MmapAlloc),
+            buffer,
         }
     }
 
     pub(super) fn socket(&self) -> &Socket {
-        &self.state.socket
+        &self.socket
     }
 }
 
 impl<H: Handler> AsFd for ClientFuture<H> {
     fn as_fd(&self) -> BorrowedFd<'_> {
-        self.state.socket.as_fd()
+        self.socket.as_fd()
     }
 }
 
@@ -68,30 +58,29 @@ impl<H: Handler> AsFd for ClientFuture<H> {
 impl<H: Handler> ClientFuture<H> {
     pub(super) fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
         let me = unsafe { self.get_unchecked_mut() };
-        let state = &mut me.state;
 
         loop {
-            match &mut state.phase {
+            match &mut me.phase {
                 Phase::ReadRequest => {
-                    let mut bytes = &me.reader.as_mut_bytes(me.read_buf.as_mut_slice())[..];
+                    let read_buf = &mut me.buffer.read_buf;
+                    let req_buf = &mut me.buffer.req_buf;
+
+                    let mut bytes = &me.reader.as_mut_bytes(read_buf)[..];
                     let base = bytes.as_ptr();
 
-                    let Some(request) = RequestData::read(&mut bytes, &mut me.request)? else {
+                    let Some(request) = RequestData::read(&mut bytes, req_buf)? else {
                         // no request found, read(2) for request
-                        match me
-                            .reader
-                            .poll_read(&state.socket, me.read_buf.as_mut_slice())?
-                        {
+                        match me.reader.poll_read(&me.socket, read_buf)? {
                             Poll::Ready(is_eof) => {
                                 if is_eof {
-                                    state.phase = Phase::Disconnect;
+                                    me.phase = Phase::Disconnect;
                                 }
                                 continue;
                             }
                             Poll::Pending => {
                                 // no data available,
                                 // if necessary, reset the read offset
-                                me.reader.backshift(me.read_buf.as_mut_slice());
+                                me.reader.backshift(read_buf);
                                 return Poll::Pending;
                             }
                         }
@@ -105,7 +94,7 @@ impl<H: Handler> ClientFuture<H> {
                     let request = unsafe { Request::new(request) };
                     me.future.write(me.handler.handle(request));
 
-                    state.phase = Phase::Handler;
+                    me.phase = Phase::Handler;
                 }
                 Phase::Handler => {
                     // poll the handler
@@ -116,16 +105,16 @@ impl<H: Handler> ClientFuture<H> {
                     }
 
                     // buffer the response
-                    let write_buf = me.writer.write_buf(me.write_buf.as_mut_slice());
+                    let write_buf = me.writer.write_buf(&mut me.buffer.write_buf);
                     write::response_writer(write_buf)?;
 
-                    state.phase = Phase::WriteResponse;
+                    me.phase = Phase::WriteResponse;
                 }
                 Phase::WriteResponse => {
                     // write(2) the response
                     if me
                         .writer
-                        .poll_flush(&state.socket, me.write_buf.as_slice())?
+                        .poll_flush(&me.socket, &me.buffer.write_buf)?
                         .is_pending()
                     {
                         // TODO: sync "write interest" with "epoll write interest"
@@ -133,7 +122,7 @@ impl<H: Handler> ClientFuture<H> {
                     }
 
                     // clean up
-                    state.phase = Phase::ReadRequest;
+                    me.phase = Phase::ReadRequest;
                 }
                 Phase::Disconnect => return Poll::Ready(Ok(())),
             }

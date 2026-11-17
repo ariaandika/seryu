@@ -1,14 +1,14 @@
 use core::alloc::Allocator;
 use core::mem::{self, MaybeUninit};
 use core::pin::Pin;
-use core::{hint, ptr};
 use core::task::Context;
+use core::{hint, ptr};
 
 use seryu::alloc::MmapAlloc;
 use seryu::os::Socket;
 
 use crate::app::{self, TaskId};
-use crate::client::{ClientFuture as ClientTask, Handler};
+use crate::client::{Buffer, ClientFuture, Handler};
 use crate::shared::Spawner;
 
 const TASKS_CAP: usize = 24;
@@ -16,7 +16,7 @@ const TASKS_CAP: usize = 24;
 // ===== ClientManager =====
 
 pub struct ClientManager<H: Handler> {
-    tasks: Box<[MaybeUninit<Entry<ClientTask<H>>>; TASKS_CAP], MmapAlloc>,
+    clients: Box<[MaybeUninit<Entry<ClientFuture<H>>>; TASKS_CAP], MmapAlloc>,
     len: usize,
     last_id: TaskId,
     handler: H,
@@ -29,7 +29,7 @@ enum Entry<T> {
 
 impl<H: Handler> Drop for ClientManager<H> {
     fn drop(&mut self) {
-        let ptr = self.tasks.as_mut_ptr().cast::<Entry<ClientTask<H>>>();
+        let ptr = self.clients.as_mut_ptr().cast::<Entry<ClientFuture<H>>>();
         // SAFETY: `len` represent initialized entry, `drop_in_place` called in drop implementation
         unsafe { ptr::drop_in_place(ptr::slice_from_raw_parts_mut(ptr, self.len)) };
     }
@@ -37,7 +37,7 @@ impl<H: Handler> Drop for ClientManager<H> {
 
 impl<H: Handler> ClientManager<H> {
     pub fn new(handler: H) -> Self {
-        Self { tasks: box_uninit_array(MmapAlloc), len: 0, last_id: TaskId::from_idx(0), handler }
+        Self { clients: box_uninit_array(MmapAlloc), len: 0, last_id: TaskId::from_idx(0), handler }
     }
 }
 
@@ -77,7 +77,7 @@ impl<H: Handler + Clone + Unpin> ClientManager<H> {
         }
 
         // if poll returns `Ready`, deallocate client future
-        let _ = app::GlobalRt.poll.delete(&*client.into_ref());
+        let _ = app::GlobalRt.poll.delete(client.socket());
         self.remove(id);
     }
 }
@@ -85,11 +85,12 @@ impl<H: Handler + Clone + Unpin> ClientManager<H> {
 // ===== Collection Operations =====
 
 impl<H: Handler + Clone + Unpin> ClientManager<H> {
-    fn add(&mut self, socket: Socket) -> Option<&ClientTask<H>> {
+    fn add(&mut self, socket: Socket) -> Option<&ClientFuture<H>> {
         let idx = self.last_id.to_idx();
 
-        let entry = self.tasks.get_mut(idx)?;
-        let new_entry = Entry::Some(ClientTask::new(socket, self.handler.clone()));
+        let entry = self.clients.get_mut(idx)?;
+        let buffer = Buffer::new();
+        let new_entry = Entry::Some(ClientFuture::new(socket, self.handler.clone(), buffer));
 
         if idx == self.len {
             // appending, Entry is not yet initialized
@@ -116,8 +117,8 @@ impl<H: Handler + Clone + Unpin> ClientManager<H> {
         }
     }
 
-    fn get_mut(&mut self, id: TaskId) -> Option<Pin<&mut ClientTask<H>>> {
-        let entry = get_within(id.to_idx(), self.len, self.tasks.as_mut_slice())?;
+    fn get_mut(&mut self, id: TaskId) -> Option<Pin<&mut ClientFuture<H>>> {
+        let entry = get_within(id.to_idx(), self.len, self.clients.as_mut_slice())?;
         let Entry::Some(task) = entry else {
             return None;
         };
@@ -126,7 +127,7 @@ impl<H: Handler + Clone + Unpin> ClientManager<H> {
     }
 
     fn remove(&mut self, id: TaskId) {
-        let Some(entry) = get_within(id.to_idx(), self.len, self.tasks.as_mut_slice()) else {
+        let Some(entry) = get_within(id.to_idx(), self.len, self.clients.as_mut_slice()) else {
             return;
         };
         // note that task should not be moved here, part of the safety in `self.get_mut()`
