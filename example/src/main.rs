@@ -12,6 +12,7 @@ extern crate alloc as core_alloc;
 
 use core::byte_str::ByteStr;
 
+use seryu::event::Interest;
 use seryu::os::Signal;
 
 use crate::alloc::{Box, Brk};
@@ -52,8 +53,8 @@ fn main() -> Result<(), Error> {
     let mut clients = ClientManager::new(handler_fn(request_handler));
 
     let rt = Rt::new()?;
-    rt.poll.add(&signal, EventKind::Signal)?;
-    rt.poll.add(&server, EventKind::Listener)?;
+    rt.poll.add(&signal, Interest::READ, EventKind::Signal)?;
+    rt.poll.add(&server, Interest::READ, EventKind::Listener)?;
     rt.setup();
 
     loop {

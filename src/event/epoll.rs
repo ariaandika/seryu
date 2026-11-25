@@ -27,12 +27,13 @@ impl Epoll {
     }
 
     #[inline]
-    pub fn add<Fd, D>(&self, fd: &Fd, data: D) -> Result<(), sys::Error<arch::sys_epoll_ctl>>
-    where
-        Fd: AsFd,
-        D: EventData,
-    {
-        self.0.add(fd, epoll::IN | epoll::ET, data.into_raw())
+    pub fn add<Fd: AsFd, D: EventData>(
+        &self,
+        fd: &Fd,
+        event: Interest,
+        data: D,
+    ) -> Result<(), sys::Error<arch::sys_epoll_ctl>> {
+        self.0.add(fd, event.raw() | epoll::ET, data.into_raw())
     }
 
     #[inline]

@@ -3,6 +3,7 @@ use core::task::Context;
 
 use genos::fd::{AsFd, BorrowedFd};
 use seryu::alloc::{MmapAlloc, Slab};
+use seryu::event::Interest;
 use seryu::os::Socket;
 
 use crate::app::{self, TaskId};
@@ -39,7 +40,7 @@ impl<H: Handler + Clone + Unpin> Spawner for ClientManager<H> {
 
         app::GlobalRt
             .poll
-            .add(&fd, app::EventKind::Client(TaskId::from_idx(idx)))
+            .add(&fd, Interest::READ, app::EventKind::Client(TaskId::from_idx(idx)))
             .expect("failed to add fd");
     }
 }
