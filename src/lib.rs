@@ -8,6 +8,7 @@ pub mod alloc;
 pub mod event;
 pub mod os;
 
+pub mod async_rt;
 pub mod bytes;
 mod fmt;
 mod matches;
