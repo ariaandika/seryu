@@ -1,7 +1,7 @@
 use core::mem::MaybeUninit;
 
 use genos::event::Epoll as epoll;
-use genos::fd::{AsFd, BorrowedFd};
+use genos::fd::{AsFd, BorrowedFd, FromRawFd};
 use genos::{arch, sys};
 
 use crate::event::{Event, EventData, Interest};
@@ -59,5 +59,11 @@ impl Epoll {
         let len = self.0.wait(Event::as_raw_slice(buf), -1)?;
         // SAFETY: `len` represent initialized elements
         Ok(unsafe { buf.get_unchecked_mut(..len).assume_init_mut() })
+    }
+}
+
+impl FromRawFd for Epoll {
+    unsafe fn from_raw_fd(fd: i32) -> Self {
+        Self(unsafe { epoll::from_raw_fd(fd) })
     }
 }

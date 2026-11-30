@@ -1,14 +1,14 @@
 use core::pin::Pin;
-use core::task::Context;
+use core::task::{Context, Waker};
 
-use genos::fd::{AsFd, BorrowedFd};
 use seryu::alloc::{MmapAlloc, Slab};
 use seryu::event::Interest;
 use seryu::os::Socket;
 
-use crate::app::{self, TaskId};
-use crate::client::{Buffer, ClientFuture, Handler};
-use crate::shared::Spawner;
+use crate::client::{Buffer, ClientFuture, ClientId, Handler};
+use crate::io::{EventId, IoRegistry};
+use crate::log;
+use crate::shared::{Result, error};
 
 const TASKS_CAP: usize = 24;
 
@@ -27,33 +27,30 @@ impl<H: Handler> ClientManager<H> {
 
 // ===== Public API =====
 
-impl<H: Handler + Clone + Unpin> Spawner for ClientManager<H> {
-    fn spawn(&mut self, socket: Socket) {
-        let fd = unsafe { BorrowedFd::borrow_raw(socket.as_raw_fd()) };
-        let client = ClientFuture::new(socket, self.handler.clone(), Buffer::new());
-
-        let Ok(idx) = self.slab.insert(client) else {
-            // TODO: grow memory
-            eprintln!("clients storage out of capacity");
-            return;
-        };
-
-        app::GlobalRt
-            .poll
-            .add(&fd, Interest::READ, app::EventKind::Client(TaskId::from_idx(idx)))
-            .expect("failed to add fd");
-    }
-}
-
 impl<H: Handler + Clone + Unpin> ClientManager<H> {
+    pub fn add(&mut self, socket: Socket) -> Result<()> {
+        let id = ClientId::from_idx(self.slab.peek_key());
+        let event_id = EventId::new::<ClientId>(id.into());
+
+        if !self.slab.has_remaining() {
+            return error!("clients storage out of capacity");
+        }
+
+        IoRegistry::get().add(&socket, Interest::READ | Interest::WRITE, event_id)?;
+
+        let client = ClientFuture::new(socket, self.handler.clone(), Buffer::new());
+        let _ = self.slab.insert(client);
+        Ok(())
+    }
+
     /// Poll client with given id.
     ///
     /// This may be called on an I/O event.
-    pub fn poll(&mut self, id: TaskId) {
+    pub fn poll(&mut self, id: ClientId) {
         // lookup client future
         let idx = id.to_idx();
         let Some(client) = self.slab.get_mut(idx) else {
-            eprintln!("clients storage receive dangling id");
+            log::error!("clients storage receive dangling id");
             return;
         };
 
@@ -61,14 +58,13 @@ impl<H: Handler + Clone + Unpin> ClientManager<H> {
         let mut client = unsafe { Pin::new_unchecked(client) };
 
         // poll client future
-        let waker = app::waker(&*client);
-        let mut cx = Context::from_waker(&waker);
+        let mut cx = Context::from_waker(Waker::noop());
         if client.as_mut().poll(&mut cx).is_pending() {
             return;
         }
 
         // if poll returns `Ready`, deallocate client future
-        let _ = app::GlobalRt.poll.delete(client.socket());
+        let _ = IoRegistry::get().delete(client.socket());
         self.slab.remove_in_place(idx);
     }
 }

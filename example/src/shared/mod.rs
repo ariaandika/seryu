@@ -1,5 +1,3 @@
-pub use error::Error;
-pub use rt_async::Spawner;
+pub(crate) use error::{Error, Result, error};
 
 mod error;
-mod rt_async;

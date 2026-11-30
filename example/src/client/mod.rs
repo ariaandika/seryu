@@ -1,14 +1,24 @@
+// ===== public =====
+
+pub use types::ClientId;
 pub use handler::{Handler, handler_fn};
 pub use manager::ClientManager;
+
+// Types
+mod types;
+
+// Abstraction
+mod handler;
+
+// Manager
+mod manager;
+
+// ===== private =====
 
 use buffer::{BufferHandle, Buffer};
 use read::ReadBuf;
 use write::Writer;
-
 use future::ClientFuture;
-
-// Abstraction
-mod handler;
 
 // IO
 mod buffer;
@@ -17,6 +27,3 @@ mod write;
 
 // State
 mod future;
-
-// Manager
-mod manager;

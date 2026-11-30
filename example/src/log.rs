@@ -6,7 +6,34 @@ use core::ptr::NonNull;
 
 use core_alloc::alloc;
 use genos::io;
-use seryu::alloc::MmapAlloc;
+
+use crate::alloc::Brk;
+
+// ===== macros =====
+
+macro_rules! info {
+    ($($tt:tt)*) => {{
+        use core::fmt::Write;
+        let _ = writeln!(&mut crate::log::Stdout, $($tt)*);
+    }};
+}
+
+macro_rules! error {
+    ($($tt:tt)*) => {{
+        use core::fmt::Write;
+        let _ = writeln!(&mut genos::io::Stderr, $($tt)*);
+    }};
+}
+pub(crate) use error;
+pub(crate) use info;
+
+// ===== panic =====
+
+#[cfg_attr(test, expect(unused))]
+pub fn print_panic(info: &core::panic::PanicInfo) {
+    let at = fmt::from_fn(|f| info.location().map_or(Ok(()), |l| write!(f, " at {l}")));
+    error!("Thread panicked{at}: {}", info.message());
+}
 
 // ===== Buffer =====
 
@@ -20,14 +47,10 @@ pub struct Stdout;
 impl Stdout {
     const LAYOUT: Layout = Layout::new::<[u8; SIZE]>();
     pub fn allocate() {
-        match MmapAlloc.allocate(Self::LAYOUT) {
+        match Brk.allocate(Self::LAYOUT) {
             Ok(ok) => unsafe { STDOUT.write(NonNull::slice_from_raw_parts(ok.cast(), 0)) },
             Err(_) => alloc::handle_alloc_error(Self::LAYOUT),
         };
-    }
-
-    pub fn deallocate() {
-        unsafe { MmapAlloc.deallocate(STDOUT.assume_init().cast(), Self::LAYOUT) };
     }
 
     pub fn flush() {
@@ -61,21 +84,3 @@ impl fmt::Write for Stdout {
         }
     }
 }
-
-// ===== macros =====
-
-macro_rules! info {
-    ($($tt:tt)*) => {{
-        use core::fmt::Write;
-        let _ = writeln!(&mut crate::log::Stdout, $($tt)*);
-    }};
-}
-
-macro_rules! error {
-    ($($tt:tt)*) => {{
-        use core::fmt::Write;
-        let _ = writeln!(&mut genos::io::Stderr, $($tt)*);
-    }};
-}
-pub(crate) use error;
-pub(crate) use info;

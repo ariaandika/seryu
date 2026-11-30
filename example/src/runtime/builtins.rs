@@ -1,94 +1,6 @@
 #![allow(unsafe_op_in_unsafe_fn)]
-use core::alloc::{GlobalAlloc, Layout};
-use core::arch::{asm, naked_asm};
+use core::arch::asm;
 use core::ffi::{c_int, c_void};
-use core::marker::PhantomPinned;
-use core::ops;
-
-use genos::env::Stack;
-use genos::{arch, process};
-use seryu::event::Epoll;
-
-use crate::shared::Error;
-
-// ===== Rt =====
-
-pub struct Rt {
-    pub poll: Epoll,
-    _p: PhantomPinned,
-}
-
-impl Rt {
-    pub fn new() -> Result<Self, Error> {
-        Ok(Self { poll: Epoll::new()?, _p: PhantomPinned })
-    }
-
-    pub fn setup(&self) {
-        unsafe { arch::wrgsbase(self as *const _ as u64) };
-    }
-}
-
-// ===== GlobalRt =====
-
-#[derive(Debug, Clone, Copy)]
-pub struct GlobalRt;
-
-impl ops::Deref for GlobalRt {
-    type Target = Rt;
-
-    fn deref(&self) -> &Self::Target {
-        unsafe { &mut *(arch::rdgsbase() as *mut _) }
-    }
-}
-
-// ===== entrypoint =====
-
-#[unsafe(naked)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn _start() -> ! {
-    naked_asm!(
-        "mov rdi, rsp",
-        "push rbp",
-        "jmp {}",
-        sym init,
-    )
-}
-
-unsafe extern "C" fn init(_stack: &Stack) -> ! {
-    crate::log::Stdout::allocate();
-    exit(crate::main().is_err() as i32);
-}
-
-fn exit(status: i32) -> ! {
-    crate::log::Stdout::deallocate();
-    process::exit(status)
-}
-
-#[cfg(not(test))]
-#[panic_handler]
-fn panic_handler(_: &core::panic::PanicInfo) -> ! {
-    exit(101);
-}
-
-#[unsafe(no_mangle)]
-fn rust_eh_personality() {}
-
-// ===== global allocator =====
-
-#[global_allocator]
-static ALLOC: NoopAlloc = NoopAlloc;
-
-struct NoopAlloc;
-
-unsafe impl GlobalAlloc for NoopAlloc {
-    unsafe fn alloc(&self, _layout: Layout) -> *mut u8 {
-        unimplemented!()
-    }
-
-    unsafe fn dealloc(&self, _ptr: *mut u8, _layout: Layout) {
-        unimplemented!()
-    }
-}
 
 // ===== compiler-bultins =====
 
@@ -124,7 +36,6 @@ unsafe extern "C" fn memset(mut dest: *mut c_void, c: c_int, count: usize) -> *m
 }
 
 #[unsafe(no_mangle)]
-// unsafe extern "C" fn memcpy(dest: *mut u8, src: *const u8, n: usize) -> *mut u8 {
 unsafe extern "C" fn memcpy(
     mut dest: *mut c_void,
     mut src: *const c_void,
@@ -158,7 +69,6 @@ unsafe extern "C" fn memcpy(
 
 /// Determine optimal parameters for a `rep` instruction.
 fn rep_param(dest: *mut c_void, mut count: usize) -> (usize, usize, usize) {
-    // Unaligned writes are still slow on modern processors, so align the destination address.
     let pre_byte_count = ((8 - (dest as usize & 0b111)) & 0b111).min(count);
     count -= pre_byte_count;
     let qword_count = count >> 3;

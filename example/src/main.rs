@@ -12,24 +12,20 @@ extern crate alloc as core_alloc;
 
 use core::byte_str::ByteStr;
 
-use seryu::event::Interest;
-use seryu::os::Signal;
-
-use crate::alloc::{Box, Brk};
-use crate::app::{EventKind, Rt, Server};
 use crate::client::{ClientManager, handler_fn};
 use crate::http::Request;
+use crate::io::{IoEvents, IoRegistry};
+use crate::runtime::{Runtime, Task};
+use crate::server::Server;
 use crate::shared::Error;
 
-macro_rules! eprintln {
-    ($($tt:tt)*) => {
-        crate::log::error!($($tt)*)
-    };
-}
+// global
+mod alloc;
+mod id;
+mod log;
 
 // shared
-mod alloc;
-mod log;
+mod io;
 mod shared;
 
 // protocol
@@ -37,41 +33,49 @@ mod http;
 mod pg;
 
 // application
-mod app;
 mod client;
+mod server;
+
+// runtime
+mod runtime;
+
+fn exit() {
+    log::Stdout::flush();
+}
 
 fn main() -> Result<(), Error> {
+    log::Stdout::allocate();
+    IoRegistry::new_strict()?;
+
     let _ = pg::connect();
 
-    // buffer
-    let mut events = Box::new_uninit_slice_in(128, Brk);
-
-    // ===== Domain =====
-
-    let signal = Signal::new_term()?;
-    let mut server = Server::new([127, 0, 0, 1], 4040)?;
+    let server = Server::new([127, 0, 0, 1], 4040)?;
     let mut clients = ClientManager::new(handler_fn(request_handler));
 
-    let rt = Rt::new()?;
-    rt.poll.add(&signal, Interest::READ, EventKind::Signal)?;
-    rt.poll.add(&server, Interest::READ, EventKind::Listener)?;
-    rt.setup();
+    // ===== Runtime =====
 
-    loop {
-        // ===== Wait for Events =====
-        let events = rt.poll.wait(&mut events)?;
+    let mut rt = Runtime::new()?;
+    let mut io_events = IoEvents::new();
 
-        // ===== Schedule Tasks =====
-        for event in events {
-            match event.data() {
-                EventKind::Listener => server.execute(&mut clients),
-                EventKind::Client(id) => clients.poll(id),
-                EventKind::Signal => return Ok(()),
+    while rt.run() {
+        let Some(event) = io_events.next() else {
+            log::Stdout::flush();
+            io_events.wait()?;
+            continue;
+        };
+
+        match Task::from_event(event.data()) {
+            Task::Signal => rt.poll_signal(),
+            Task::Server => {
+                while let Some(socket) = server.poll()? {
+                    let _ = clients.add(socket);
+                }
             }
+            Task::Client(id) => clients.poll(id),
         }
-
-        log::Stdout::flush();
     }
+
+    Ok(())
 }
 
 async fn request_handler(request: Request) {

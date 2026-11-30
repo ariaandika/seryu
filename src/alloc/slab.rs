@@ -40,6 +40,11 @@ impl<T, A: Allocator> Slab<T, A> {
     }
 
     #[inline]
+    pub fn has_remaining(&mut self) -> bool {
+        self.entries.get_mut(self.next_key).is_some()
+    }
+
+    #[inline]
     pub fn insert(&mut self, value: T) -> Result<usize, T> {
         let Some(entry) = self.entries.get_mut(self.next_key) else {
             return Err(value);
