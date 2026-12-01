@@ -3,8 +3,7 @@ use core::mem::{self, ManuallyDrop};
 use genos::fd::{AsFd, FromRawFd};
 use seryu::event::{Epoll, Event, Interest};
 
-use crate::io::event::EventId;
-use crate::shared::{Result, error};
+use crate::shared::{Result, TaskId, error};
 
 // ===== IoRegistry =====
 
@@ -26,8 +25,8 @@ impl IoRegistry {
         Self(ManuallyDrop::new(unsafe { Epoll::from_raw_fd(FD) }))
     }
 
-    pub fn add<Fd: AsFd>(&self, fd: &Fd, event: Interest, id: EventId) -> Result<()> {
-        Ok(self.0.add(fd, event, id)?)
+    pub fn add<Fd: AsFd>(&self, fd: &Fd, event: Interest, id: TaskId) -> Result<()> {
+        Ok(self.0.add(fd, event, id.to_raw())?)
     }
 
     pub fn delete<Fd: AsFd>(&self, fd: &Fd) -> Result<()> {

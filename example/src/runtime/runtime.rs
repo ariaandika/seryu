@@ -3,8 +3,8 @@ use core::mem;
 use seryu::event::Interest;
 use seryu::os::Signal;
 
-use crate::io::{EventId, IoRegistry};
-use crate::shared::Result;
+use crate::io::IoRegistry;
+use crate::shared::{Result, TaskId};
 
 pub struct Runtime {
     run: bool,
@@ -17,7 +17,7 @@ impl Runtime {
 
     pub fn new() -> Result<Self> {
         let signal = Signal::new_term()?;
-        IoRegistry::get().add(&signal, Interest::READ, EventId::new::<Signal>(0))?;
+        IoRegistry::get().add(&signal, Interest::READ, TaskId::new_static::<Signal>())?;
         mem::forget(signal);
 
         Ok(Self { run: true })

@@ -4,8 +4,8 @@ use genos::fd::{AsFd, BorrowedFd};
 use seryu::event::Interest;
 use seryu::os::Socket;
 
-use crate::io::{EventId, IoRegistry};
-use crate::shared::Result;
+use crate::io::IoRegistry;
+use crate::shared::{Result, TaskId};
 
 // ===== ServerTask =====
 
@@ -22,7 +22,7 @@ impl AsFd for Server {
 impl Server {
     pub fn new(addr: [u8; 4], port: u16) -> Result<Self> {
         let listener = Socket::bind_tcp(addr, port)?;
-        IoRegistry::get().add(&listener, Interest::READ, EventId::new::<Self>(0))?;
+        IoRegistry::get().add(&listener, Interest::READ, TaskId::new_static::<Self>())?;
         Ok(Self { listener })
     }
 }

@@ -1,12 +1,29 @@
 use core::mem;
 
+use seryu::event::EventData;
 use seryu::os::Signal;
 
 use crate::client::ClientId;
-use crate::id::{AsGlobalId, GlobalId};
-use crate::io::EventId;
 use crate::server::Server;
+use crate::shared::{AsGlobalId, GlobalId};
 
+// ===== AsGlobalId =====
+
+impl AsGlobalId for Signal {
+    const GLOBAL_ID: GlobalId = Task::Signal.to_global_id();
+}
+
+impl AsGlobalId for Server {
+    const GLOBAL_ID: GlobalId = Task::Server.to_global_id();
+}
+
+impl AsGlobalId for ClientId {
+    const GLOBAL_ID: GlobalId = Task::Client(ClientId::from_idx(0)).to_global_id();
+}
+
+// ===== Task =====
+
+#[derive(Debug, Clone, Copy)]
 #[repr(u32, align(8))]
 pub enum Task {
     Signal,
@@ -24,20 +41,21 @@ impl Task {
         unsafe { *(self as *const Self).cast::<u32>() }
     }
 
-    pub fn from_event(event_id: EventId) -> Self {
-        unsafe { mem::transmute(event_id) }
+    const fn to_global_id(self) -> GlobalId {
+        // SAFETY: `GlobalId` is `#[repr(transparent)]` over `u32`
+        unsafe { mem::transmute(self.discriminant()) }
     }
 }
 
-impl AsGlobalId for Signal {
-    const GLOBAL_ID: GlobalId = GlobalId::from_raw(Task::Signal.discriminant());
-}
+impl EventData for Task {
+    fn from_raw(raw: u64) -> Self {
+        // SAFETY:
+        // * `IoRegistry` uses `TaskId` as the event data
+        // * `TaskId` and `Task` have the exact same memory and semantic representation
+        unsafe { mem::transmute(raw) }
+    }
 
-impl AsGlobalId for Server {
-    const GLOBAL_ID: GlobalId = GlobalId::from_raw(Task::Server.discriminant());
-}
-
-impl AsGlobalId for ClientId {
-    const GLOBAL_ID: GlobalId =
-        GlobalId::from_raw(Task::Client(ClientId::from_idx(0)).discriminant());
+    fn into_raw(self) -> u64 {
+        unreachable!("`Task` is not for registrating io event")
+    }
 }

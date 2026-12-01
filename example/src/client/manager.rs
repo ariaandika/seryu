@@ -6,9 +6,9 @@ use seryu::event::Interest;
 use seryu::os::Socket;
 
 use crate::client::{Buffer, ClientFuture, ClientId, Handler};
-use crate::io::{EventId, IoRegistry};
+use crate::io::IoRegistry;
 use crate::log;
-use crate::shared::{Result, error};
+use crate::shared::{Result, TaskId, error};
 
 const TASKS_CAP: usize = 24;
 
@@ -30,13 +30,13 @@ impl<H: Handler> ClientManager<H> {
 impl<H: Handler + Clone + Unpin> ClientManager<H> {
     pub fn add(&mut self, socket: Socket) -> Result<()> {
         let id = ClientId::from_idx(self.slab.peek_key());
-        let event_id = EventId::new::<ClientId>(id.into());
+        let task_id = TaskId::new(id);
 
         if !self.slab.has_remaining() {
             return error!("clients storage out of capacity");
         }
 
-        IoRegistry::get().add(&socket, Interest::READ | Interest::WRITE, event_id)?;
+        IoRegistry::get().add(&socket, Interest::READ | Interest::WRITE, task_id)?;
 
         let client = ClientFuture::new(socket, self.handler.clone(), Buffer::new());
         let _ = self.slab.insert(client);

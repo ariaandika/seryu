@@ -19,14 +19,13 @@ use crate::runtime::{Runtime, Task};
 use crate::server::Server;
 use crate::shared::Error;
 
-// global
-mod alloc;
-mod id;
-mod log;
-
 // shared
-mod io;
+mod log;
 mod shared;
+
+// OS
+mod alloc;
+mod io;
 
 // protocol
 mod http;
@@ -64,7 +63,7 @@ fn main() -> Result<(), Error> {
             continue;
         };
 
-        match Task::from_event(event.data()) {
+        match event.data() {
             Task::Signal => rt.poll_signal(),
             Task::Server => {
                 while let Some(socket) = server.poll()? {
