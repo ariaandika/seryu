@@ -1,11 +1,11 @@
 use core::mem;
 
-use seryu::event::EventData;
 use seryu::os::Signal;
 
 use crate::client::ClientId;
 use crate::server::Server;
 use crate::shared::{AsGlobalId, GlobalId};
+use crate::task::TaskId;
 
 // ===== AsGlobalId =====
 
@@ -45,17 +45,9 @@ impl Task {
         // SAFETY: `GlobalId` is `#[repr(transparent)]` over `u32`
         unsafe { mem::transmute(self.discriminant()) }
     }
-}
 
-impl EventData for Task {
-    fn from_raw(raw: u64) -> Self {
-        // SAFETY:
-        // * `IoRegistry` uses `TaskId` as the event data
-        // * `TaskId` and `Task` have the exact same memory and semantic representation
-        unsafe { mem::transmute(raw) }
-    }
-
-    fn into_raw(self) -> u64 {
-        unreachable!("`Task` is not for registrating io event")
+    pub const fn from_task_id(id: TaskId) -> Self {
+        // SAFETY: `TaskId` and `Task` have the exact same memory and semantic representation
+        unsafe { mem::transmute(id) }
     }
 }

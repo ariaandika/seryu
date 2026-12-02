@@ -18,10 +18,12 @@ use crate::io::{IoEvents, IoRegistry};
 use crate::runtime::{Runtime, Task};
 use crate::server::Server;
 use crate::shared::Error;
+use crate::task::{Scheduler, TaskId};
 
 // shared
 mod log;
 mod shared;
+mod task;
 
 // OS
 mod alloc;
@@ -31,7 +33,7 @@ mod io;
 mod http;
 mod pg;
 
-// application
+// tasks
 mod client;
 mod server;
 
@@ -46,8 +48,11 @@ fn main() -> Result<(), Error> {
     log::Stdout::allocate();
     IoRegistry::new_strict()?;
 
-    let _ = pg::connect();
+    let sched = Scheduler::new();
 
+    // ===== Tasks =====
+
+    let _ = pg::connect();
     let server = Server::new([127, 0, 0, 1], 4040)?;
     let mut clients = ClientManager::new(handler_fn(request_handler));
 
@@ -63,14 +68,23 @@ fn main() -> Result<(), Error> {
             continue;
         };
 
-        match event.data() {
-            Task::Signal => rt.poll_signal(),
-            Task::Server => {
-                while let Some(socket) = server.poll()? {
-                    let _ = clients.add(socket);
+        let mut poll = |id: TaskId| {
+            match Task::from_task_id(id) {
+                Task::Signal => rt.poll_signal(),
+                Task::Server => {
+                    while let Some(socket) = server.poll()? {
+                        let _ = clients.add(socket);
+                    }
                 }
+                Task::Client(id) => clients.poll(id),
             }
-            Task::Client(id) => clients.poll(id),
+            Ok::<_, Error>(())
+        };
+
+        let _ = poll(event.id());
+
+        while let Some(task) = sched.pop_task() {
+            let _ = poll(task);
         }
     }
 

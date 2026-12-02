@@ -22,6 +22,11 @@ impl TaskId {
         Self { global_id, runtime_id }
     }
 
+    pub const fn from_raw(raw: u64) -> Self {
+        // SAFETY: both type is copy and same size/align
+        unsafe { mem::transmute(raw) }
+    }
+
     pub const fn to_raw(self) -> u64 {
         // SAFETY: both type is copy and same size/align
         unsafe { mem::transmute(self) }

@@ -3,13 +3,13 @@ use core::mem::MaybeUninit;
 
 use core_alloc::alloc::Global;
 use core_alloc::boxed::Box;
-use seryu::event::Event;
+use seryu::event::Event as event;
 
-use crate::io::IoRegistry;
+use crate::io::{Event, IoRegistry};
 use crate::shared::Result;
 
 pub struct IoEvents<A: Allocator = Global> {
-    buf: Box<[MaybeUninit<Event>], A>,
+    buf: Box<[MaybeUninit<event>], A>,
     len: usize,
     off: usize,
 }
@@ -26,13 +26,13 @@ impl<A: Allocator> IoEvents<A> {
         Self { buf, len: 0, off: 0 }
     }
 
-    pub fn next(&mut self) -> Option<&Event> {
+    pub fn next(&mut self) -> Option<Event> {
         if self.off == self.len {
             return None;
         }
-        let ev = unsafe { self.buf.get_unchecked(self.off).assume_init_ref() };
+        let ev = unsafe { self.buf.get_unchecked(self.off).assume_init_read() };
         self.off += 1;
-        Some(ev)
+        Some(Event::from_raw(ev))
     }
 
     pub fn wait(&mut self) -> Result<()> {
