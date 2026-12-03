@@ -22,7 +22,7 @@ pub fn connect() -> Result<(), Error> {
 
 async fn connect_inner() -> Result<(), Error> {
     // let mut conn = Postgres::connect_unix(c"/run/postgresql/.s.PGSQL.5432")?;
-    let mut conn = Postgres::connect_tcp([127, 0, 0, 1], 5432)?;
+    let mut conn = Postgres::connect_default()?;
 
     startup::Startup::new("deuzo", None, None, &mut conn).await?;
 

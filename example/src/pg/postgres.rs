@@ -1,4 +1,3 @@
-use core::ffi::CStr;
 use core::task::{self, Poll, ready};
 use core::{fmt, mem};
 
@@ -21,20 +20,12 @@ pub struct Postgres {
 // ===== Constructor =====
 
 impl Postgres {
-    #[allow(unused)]
-    pub fn connect_unix(path: &CStr) -> Result<Self, SocketError> {
-        Socket::connect_unix(path).map(Self::new)
-    }
-
-    #[allow(unused)]
-    pub fn connect_tcp(addr: [u8; 4], port: u16) -> Result<Self, SocketError> {
-        Socket::connect_tcp(addr, port).map(Self::new)
-    }
-
-    fn new(socket: Socket) -> Self {
+    pub fn connect_default() -> Result<Self, SocketError> {
+        let socket = Socket::new(Socket::INET)?;
+        socket.connect(&Socket::inet_addr([127, 0, 0, 1], 5432))?;
         let read_buf = ReadBuf::new();
         let write_buf = WriteBuf::new();
-        Self { socket, read_buf, write_buf }
+        Ok(Self { socket, read_buf, write_buf })
     }
 }
 

@@ -4,10 +4,10 @@ use core::task::Poll;
 use core::{error, fmt};
 
 use genos::fd::{AsFd, BorrowedFd};
-use genos::net::{SockAddrIn, Socket as socket, opt};
+use genos::net::{Socket as socket, opt};
 use genos::{arch, io, net, sys};
 
-use crate::os::{ReadError, WriteError};
+use crate::os::{ReadError, SockAddr, WriteError};
 
 #[derive(Debug)]
 #[repr(transparent)]
@@ -21,42 +21,58 @@ impl AsFd for Socket {
 }
 
 impl Socket {
-    fn create(sock: net::Family) -> Result<socket, sys::Error<arch::sys_socket>> {
-        socket::create(sock, socket::STREAM, socket::CLOEXEC | socket::NONBLOCK)
-    }
+    pub const UNIX: net::Family = socket::UNIX;
+    pub const INET: net::Family = socket::INET;
 
-    fn connect(
-        sock: net::Family,
-        addr: &net::SockAddr,
-        addrlen: net::Socklen,
-    ) -> Result<Self, SocketError> {
-        let socket = Self::create(sock)?;
-        socket.connect(addr, addrlen)?;
-        Ok(Self(socket))
+    #[inline]
+    pub fn new(domain: net::Family) -> Result<Self, SocketError> {
+        Ok(Self(socket::create(domain, socket::STREAM, socket::CLOEXEC | socket::NONBLOCK)?))
     }
 
     #[inline]
-    pub fn connect_unix(path: &CStr) -> Result<Self, SocketError> {
-        let addr = net::SockAddrUn::from_path(path.into());
-        Self::connect(socket::UNIX, addr.as_sockaddr(), addr.addrlen())
+    pub fn connect<A: SockAddr>(&self, addr: &A) -> Result<(), SocketError> {
+        match self.0.connect(addr.as_sockaddr(), addr.addrlen()) {
+            Ok(()) => Ok(()),
+            Err(err) => match err.code() {
+                sys::ErrCode::EINPROGRESS | sys::ErrCode::EAGAIN => Ok(()),
+                _ => Err(err.into()),
+            },
+        }
     }
 
     #[inline]
-    pub fn connect_tcp(addr: [u8; 4], port: u16) -> Result<Self, SocketError> {
-        let addr = net::SockAddrIn::new(port.swap_bytes(), u32::from_ne_bytes(addr));
-        Self::connect(socket::INET, addr.as_sockaddr(), addr.addrlen())
+    pub fn bind<A: SockAddr>(&self, addr: &A) -> Result<(), SocketError> {
+        self.0
+            .bind(addr.as_sockaddr(), addr.addrlen())
+            .map_err(<_>::into)
+    }
+
+    #[inline]
+    pub fn as_raw(&self) -> &socket {
+        &self.0
+    }
+
+    #[inline]
+    pub fn unix_addr(path: &CStr) -> net::SockAddrUn {
+        net::SockAddrUn::from_path(path.into())
+    }
+
+    #[inline]
+    pub fn inet_addr(addr: [u8; 4], port: u16) -> net::SockAddrIn {
+        net::SockAddrIn::new(port.swap_bytes(), u32::from_ne_bytes(addr))
     }
 
     #[inline]
     pub fn bind_tcp(addr: [u8; 4], port: u16) -> Result<Socket, SocketError> {
-        let socket = Self::create(socket::INET)?;
+        let socket = Self::new(socket::INET)?;
         let opt = opt::from_bool(true);
-        socket.setopt(opt::REUSEADDR, opt::SOCKET, opt.as_value(), opt.size())?;
 
-        let ip_addr = SockAddrIn::new(port.swap_bytes(), u32::from_ne_bytes(addr));
-        socket.bind(ip_addr.as_sockaddr(), ip_addr.addrlen())?;
-        socket.listen(-1)?;
-        Ok(Self(socket))
+        socket
+            .as_raw()
+            .setopt(opt::REUSEADDR, opt::SOCKET, opt.as_value(), opt.size())?;
+        socket.bind(&Self::inet_addr(addr, port))?;
+        socket.as_raw().listen(-1)?;
+        Ok(socket)
     }
 }
 
