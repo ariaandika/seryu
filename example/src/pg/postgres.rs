@@ -21,8 +21,11 @@ pub struct Postgres {
 
 impl Postgres {
     pub fn connect_default() -> Result<Self, SocketError> {
+        let addr = Socket::inet_addr([127, 0, 0, 1], 5432);
         let socket = Socket::new(Socket::INET)?;
-        socket.connect(&Socket::inet_addr([127, 0, 0, 1], 5432))?;
+        if socket.connect(&addr)?.is_pending() {
+            unreachable!("socket was set to non-blocking")
+        }
         let read_buf = ReadBuf::new();
         let write_buf = WriteBuf::new();
         Ok(Self { socket, read_buf, write_buf })

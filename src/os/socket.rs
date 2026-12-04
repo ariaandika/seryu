@@ -30,12 +30,15 @@ impl Socket {
     }
 
     #[inline]
-    pub fn connect<A: SockAddr>(&self, addr: &A) -> Result<(), SocketError> {
+    pub fn connect<A: SockAddr>(&self, addr: &A) -> Poll<Result<(), SocketError>> {
         match self.0.connect(addr.as_sockaddr(), addr.addrlen()) {
-            Ok(()) => Ok(()),
+            Ok(()) => Poll::Ready(Ok(())),
             Err(err) => match err.code() {
-                sys::ErrCode::EINPROGRESS | sys::ErrCode::EAGAIN => Ok(()),
-                _ => Err(err.into()),
+                sys::ErrCode::EINPROGRESS | sys::ErrCode::EALREADY | sys::ErrCode::EAGAIN => {
+                    Poll::Pending
+                }
+                sys::ErrCode::EISCONN => Poll::Ready(Ok(())),
+                _ => Poll::Ready(Err(err.into())),
             },
         }
     }
@@ -115,9 +118,10 @@ impl Socket {
 pub enum SocketError {
     Create(sys::Error<arch::sys_socket>),
     Connect(sys::Error<arch::sys_connect>),
-    Opt(sys::Error<arch::sys_setsockopt>),
     Bind(sys::Error<arch::sys_bind>),
     Listen(sys::Error<arch::sys_listen>),
+    GetSockOpt(sys::Error<arch::sys_getsockopt>),
+    SetSockOpt(sys::Error<arch::sys_setsockopt>),
 }
 
 impl error::Error for SocketError {}
@@ -144,7 +148,8 @@ macro_rules! impl_from {
 impl_from! {
     Create(sys::Error<arch::sys_socket>),
     Connect(sys::Error<arch::sys_connect>),
-    Opt(sys::Error<arch::sys_setsockopt>),
     Bind(sys::Error<arch::sys_bind>),
     Listen(sys::Error<arch::sys_listen>),
+    GetSockOpt(sys::Error<arch::sys_getsockopt>),
+    SetSockOpt(sys::Error<arch::sys_setsockopt>),
 }
