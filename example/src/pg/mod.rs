@@ -1,14 +1,22 @@
 use core::{pin, task};
 
-pub(crate) use postgres::Postgres;
+pub use postgres::Postgres;
 
 use crate::log;
+use crate::pg::name::NameGen;
 use crate::shared::Error;
 
+// primitives
+mod name;
+
+// bytes
 mod read;
 mod write;
 
+// connection
 mod postgres;
+
+// futures
 mod startup;
 mod query;
 
@@ -22,17 +30,19 @@ pub fn connect() -> Result<(), Error> {
 
 async fn connect_inner() -> Result<(), Error> {
     // let mut conn = Postgres::connect_unix(c"/run/postgresql/.s.PGSQL.5432")?;
+
+    let name = NameGen::new();
     let mut conn = Postgres::connect_default()?;
 
     startup::Startup::new("deuzo", None, None, &mut conn).await?;
 
-    let mut query = query::Query::new("s1", "p1", "SELECT * FROM protocols");
+    let mut query = query::Query::new(name.next(), name.next(), "SELECT * FROM protocols");
 
     while let Some(cols) = query.fetch(&mut conn).await? {
         log::info!("query 1: {cols:?}");
     }
 
-    let mut query = query::Query::new("s1", "p1", "SELECT *, 'nice' FROM protocols");
+    let mut query = query::Query::new(name.next(), name.next(), "SELECT *, 'nice' FROM protocols");
 
     while let Some(cols) = query.fetch(&mut conn).await? {
         log::info!("query 2: {cols:?}");

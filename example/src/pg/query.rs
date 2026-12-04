@@ -5,16 +5,17 @@ use seryu::postgres::{Columns, backend, frontend};
 
 use crate::log;
 use crate::pg::Postgres;
+use crate::pg::name::{PortalName, StmtName};
 use crate::shared::Error;
 
 // ===== Query =====
 
 /// Postgres extended query.
 #[derive(Debug)]
-pub struct Query<'a> {
-    name: &'a str,
-    portal: &'a str,
-    query: &'a str,
+pub struct Query {
+    name: StmtName,
+    portal: PortalName,
+    query: &'static str,
     phase: Phase,
     flush: bool,
 }
@@ -30,25 +31,25 @@ enum Phase {
     Closed,
 }
 
-impl<'a> Query<'a> {
-    pub fn new(name: &'a str, portal: &'a str, query: &'a str) -> Self {
+impl Query {
+    pub fn new(name: StmtName, portal: PortalName, query: &'static str) -> Self {
         Self { name, portal, query, phase: Phase::Init, flush: false }
     }
 
     /// Fetch one column from the query.
-    pub fn fetch<'p>(&mut self, conn: &'p mut Postgres) -> Fetch<'a, '_, 'p> {
+    pub fn fetch<'c>(&mut self, conn: &'c mut Postgres) -> Fetch<'_, 'c> {
         Fetch { state: self, conn }
     }
 }
 
 // ===== Fetch =====
 
-pub struct Fetch<'a, 'q, 'c> {
-    state: &'q mut Query<'a>,
+pub struct Fetch<'a, 'c> {
+    state: &'a mut Query,
     conn: &'c mut Postgres,
 }
 
-impl<'a, 'q, 'c> Future for Fetch<'a, 'q, 'c> {
+impl<'a, 'c> Future for Fetch<'a, 'c> {
     type Output = Result<Option<Columns<'c>>, Error>;
 
     fn poll(self: pin::Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
@@ -61,18 +62,21 @@ impl<'a, 'q, 'c> Future for Fetch<'a, 'q, 'c> {
             match state.phase {
                 Phase::Init => {
                     conn.write_msg(frontend::Parse {
-                        name: state.name,
+                        name: state.name.as_str(),
                         query: state.query,
                         params: &[],
                     })?;
                     conn.write_msg(frontend::Bind {
-                        portal: state.portal,
-                        name: state.name,
+                        portal: state.portal.as_str(),
+                        name: state.name.as_str(),
                         formats: &[],
                         params: &[],
                         results: &[1],
                     })?;
-                    conn.write_msg(frontend::Execute { portal: state.portal, max_row: 0 })?;
+                    conn.write_msg(frontend::Execute {
+                        portal: state.portal.as_str(),
+                        max_row: 0,
+                    })?;
                     conn.write_msg(frontend::Sync)?;
                     state.flush = true;
                     state.phase = Phase::ParseRes;
@@ -111,7 +115,7 @@ impl<'a, 'q, 'c> Future for Fetch<'a, 'q, 'c> {
                             }
                         }
                     }
-                    conn.write_msg(frontend::Close { kind: b'S', name: state.name })?;
+                    conn.write_msg(frontend::Close { kind: b'S', name: state.name.as_str() })?;
                     conn.write_msg(frontend::Sync)?;
                     state.flush = true;
                     state.phase = Phase::CloseRes;
