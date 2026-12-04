@@ -13,6 +13,7 @@ extern crate alloc as core_alloc;
 use core::byte_str::ByteStr;
 
 use crate::client::{ClientManager, handler_fn};
+use crate::db::Database;
 use crate::http::Request;
 use crate::io::{IoEvents, IoRegistry};
 use crate::runtime::{Runtime, Task};
@@ -35,6 +36,7 @@ mod pg;
 
 // tasks
 mod client;
+mod db;
 mod server;
 
 // runtime
@@ -52,9 +54,11 @@ fn main() -> Result<(), Error> {
 
     // ===== Tasks =====
 
-    let _ = pg::connect();
+    let db = Database::new("deuzo", &sched)?;
     let server = Server::new([127, 0, 0, 1], 4040)?;
-    let mut clients = ClientManager::new(handler_fn(request_handler));
+
+    let handler = |req| request_handler(req, &db);
+    let mut clients = ClientManager::new(handler_fn(handler));
 
     // ===== Runtime =====
 
@@ -77,6 +81,7 @@ fn main() -> Result<(), Error> {
                     }
                 }
                 Task::Client(id) => clients.poll(id),
+                Task::Database => db.poll(),
             }
             Ok::<_, Error>(())
         };
@@ -91,7 +96,10 @@ fn main() -> Result<(), Error> {
     Ok(())
 }
 
-async fn request_handler(request: Request) {
+async fn request_handler(request: Request, db: &Database) {
+    let mut conn = db.acquire().await.unwrap();
+    pg::example(&mut conn).await.unwrap();
+
     log::info!("{} {}", ByteStr::new(request.method()), ByteStr::new(request.target()));
     for header in request.headers() {
         log::info!("{header:?}");

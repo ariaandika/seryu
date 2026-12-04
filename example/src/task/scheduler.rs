@@ -10,7 +10,6 @@ impl Scheduler {
         Self { queue: queue::Handle::new() }
     }
 
-    #[expect(unused, reason = "currently no manual wakes")]
     pub fn schedule(&self, task: TaskId) {
         if self.queue.push(task).is_err() {
             panic!("scheduler is out of capacity")

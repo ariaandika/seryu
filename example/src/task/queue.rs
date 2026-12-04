@@ -79,7 +79,7 @@ impl<T> Ring<T> {
             return None;
         }
 
-        let value = unsafe { self.entry(tailv).get().read() };
+        let value = unsafe { self.entry(headv).get().read() };
         head.set((headv + 1) & (CAP - 1));
         Some(value)
     }

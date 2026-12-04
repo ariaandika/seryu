@@ -1,88 +1,56 @@
-use core::task::{self, Poll, ready};
-use core::{error, fmt, pin};
+use core::task::Poll;
+use core::{error, fmt};
 
-use seryu::alloc::OutOfCapacity;
-use seryu::os::{ReadError, WriteError};
-use seryu::postgres::{backend, frontend};
-
-use crate::pg::Postgres;
-use crate::shared::Error;
+use seryu::postgres::{DecodeError, backend};
 
 // ===== Query =====
 
 #[derive(Debug)]
-pub struct Startup<'s, 'c> {
-    startup: frontend::Startup<'s>,
-    conn: &'c mut Postgres,
+pub struct Startup {
     phase: Phase,
-    flush: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum Phase {
-    Init,
-    AuthRes,
-    StartupRes,
+    Auth,
+    Params,
     Complete,
 }
 
-impl<'s, 'c> Startup<'s, 'c> {
-    pub fn new(
-        user: &'s str,
-        database: Option<&'s str>,
-        replication: Option<&'s str>,
-        conn: &'c mut Postgres,
-    ) -> Self {
-        let startup = frontend::Startup { user, database, replication };
-        Self { startup, conn, phase: Phase::Init, flush: false }
+impl Startup {
+    pub fn new() -> Self {
+        Self { phase: Phase::Auth }
     }
-}
 
-impl Future for Startup<'_, '_> {
-    type Output = Result<(), StartupError>;
-
-    fn poll(self: pin::Pin<&mut Self>, cx: &mut task::Context<'_>) -> task::Poll<Self::Output> {
+    pub fn poll_msg(&mut self, msg: backend::Message<'_>) -> Poll<Result<(), StartupError>> {
         use StartupError as E;
         use backend::{AuthenticationKind as A, BackendType as B};
-
-        let Self { startup, conn, phase, flush } = self.get_mut();
-        loop {
-            if *flush {
-                ready!(conn.poll_flush(cx))?;
-                *flush = false;
+        match &self.phase {
+            Phase::Auth => {
+                let auth = msg.decode_checked::<backend::Authentication>()?;
+                match auth.kind() {
+                    Some(A::Ok) => {}
+                    // Some(A::CleartextPassword) => todo!(),
+                    // Some(A::GSS) => todo!(),
+                    // Some(A::SSPI) => todo!(),
+                    // Some(A::SASL) => todo!(),
+                    ty => return Poll::Ready(Err(E::UnsupportedAuth(ty))),
+                }
+                self.phase = Phase::Params;
+                Poll::Pending
             }
-            match *phase {
-                Phase::Init => {
-                    conn.write_startup(startup)?;
-                    *flush = true;
-                    *phase = Phase::AuthRes;
-                }
-                Phase::AuthRes => {
-                    let auth = conn.decode_msg::<backend::Authentication>()?;
-                    match auth.kind() {
-                        Some(A::Ok) => {}
-                        // Some(A::CleartextPassword) => todo!(),
-                        // Some(A::GSS) => todo!(),
-                        // Some(A::SSPI) => todo!(),
-                        // Some(A::SASL) => todo!(),
-                        ty => return Poll::Ready(Err(E::UnsupportedAuth(ty))),
+            Phase::Params => {
+                match msg.ty() {
+                    B::BackendKeyData => Poll::Pending,  // TODO: pg: backend key data
+                    B::ParameterStatus => Poll::Pending, // TODO: pg: parameter status
+                    B::ReadyForQuery => {
+                        self.phase = Phase::Complete;
+                        Poll::Ready(Ok(()))
                     }
-                    *phase = Phase::StartupRes;
+                    ty => Poll::Ready(Err(E::UnexpectedMsg(ty))),
                 }
-                Phase::StartupRes => {
-                    loop {
-                        let msg = conn.read_msg()?;
-                        match msg.ty() {
-                            B::BackendKeyData => (),  // TODO: pg: backend key data
-                            B::ParameterStatus => (), // TODO: pg: parameter status
-                            B::ReadyForQuery => break,
-                            ty => return Poll::Ready(Err(E::UnexpectedMsg(ty))),
-                        }
-                    }
-                    *phase = Phase::Complete;
-                }
-                Phase::Complete => return Poll::Ready(Ok(())),
             }
+            Phase::Complete => Poll::Ready(Ok(())),
         }
     }
 }
@@ -93,10 +61,7 @@ impl Future for Startup<'_, '_> {
 pub enum StartupError {
     UnsupportedAuth(Option<backend::AuthenticationKind>),
     UnexpectedMsg(backend::BackendType),
-    Read(ReadError),
-    Write(WriteError),
-    OutOfCapacity,
-    Error,
+    Decode(DecodeError),
 }
 
 impl error::Error for StartupError {}
@@ -112,34 +77,13 @@ impl fmt::Display for StartupError {
                 Ok(())
             }
             Self::UnexpectedMsg(ty) => write!(f, "unexpected message in startup: {ty:?}"),
-            Self::Read(err) => err.fmt(f),
-            Self::Write(err) => err.fmt(f),
-            Self::OutOfCapacity => OutOfCapacity.fmt(f),
-            Self::Error => Ok(()),
+            Self::Decode(err) => err.fmt(f),
         }
     }
 }
 
-impl From<Error> for StartupError {
-    fn from(_: Error) -> Self {
-        Self::Error
-    }
-}
-
-impl From<ReadError> for StartupError {
-    fn from(err: ReadError) -> Self {
-        Self::Read(err)
-    }
-}
-
-impl From<WriteError> for StartupError {
-    fn from(err: WriteError) -> Self {
-        Self::Write(err)
-    }
-}
-
-impl From<OutOfCapacity> for StartupError {
-    fn from(_: OutOfCapacity) -> Self {
-        Self::OutOfCapacity
+impl From<DecodeError> for StartupError {
+    fn from(err: DecodeError) -> Self {
+        Self::Decode(err)
     }
 }

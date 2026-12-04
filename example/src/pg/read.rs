@@ -1,6 +1,6 @@
 use core::mem::MaybeUninit;
 use core::slice;
-use core::task::{Context, Poll};
+use core::task::{Context, Poll, ready};
 
 use core_alloc::boxed::Box;
 use seryu::alloc::MmapAlloc;
@@ -51,17 +51,10 @@ impl ReadBuf {
         io: &Socket,
         _cx: &mut Context<'_>,
     ) -> Poll<Result<bool, ReadError>> {
-        match self.read_fd_sync(io) {
-            Ok(ok) => Poll::Ready(Ok(ok)),
-            Err(err) => {
-                if err.code().is_retry() {
-                    // cx.register_task_read();
-                    Poll::Pending
-                } else {
-                    Poll::Ready(Err(err))
-                }
-            }
-        }
+        let buf = unsafe { self.buf.get_unchecked_mut(self.len..) };
+        let read = ready!(io.poll_read(buf))?;
+        self.len += read;
+        Poll::Ready(Ok(read == 0))
     }
 
     /// Returns `is_eof`.

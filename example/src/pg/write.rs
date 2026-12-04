@@ -1,5 +1,5 @@
 use core::mem::MaybeUninit;
-use core::task::{Context, Poll};
+use core::task::{Context, Poll, ready};
 
 use core_alloc::boxed::Box;
 use seryu::alloc::{MmapAlloc, OutOfCapacity};
@@ -52,17 +52,14 @@ impl WriteBuf {
         io: &Socket,
         _cx: &mut Context<'_>,
     ) -> Poll<Result<(), WriteError>> {
-        match self.flush_sync(io) {
-            Ok(ok) => Poll::Ready(Ok(ok)),
-            Err(err) => {
-                if err.code().is_retry() {
-                    // cx.register_task_write();
-                    Poll::Pending
-                } else {
-                    Poll::Ready(Err(err))
-                }
-            }
+        let buf = unsafe { self.buf.get_unchecked_mut(..self.len).assume_init_ref() };
+        while let Some(bytes) = buf.get(self.off..)
+            && !bytes.is_empty()
+        {
+            self.off += ready!(io.poll_write(buf))?;
         }
+        self.clear();
+        Poll::Ready(Ok(()))
     }
 
     pub fn flush_sync(&mut self, io: &Socket) -> Result<(), WriteError> {

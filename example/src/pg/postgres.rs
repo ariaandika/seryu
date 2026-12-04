@@ -1,10 +1,11 @@
+use core::fmt;
 use core::task::{self, Poll, ready};
-use core::{fmt, mem};
 
+use genos::fd::{AsFd, BorrowedFd};
 use seryu::alloc::OutOfCapacity;
 use seryu::os::{ReadError, Socket, SocketError, WriteError};
 use seryu::postgres::backend::{BackendType as B, Message};
-use seryu::postgres::{Decode, Encode, backend, frontend};
+use seryu::postgres::{Encode, backend, frontend};
 
 use crate::log;
 use crate::pg::read::ReadBuf;
@@ -21,14 +22,15 @@ pub struct Postgres {
 
 impl Postgres {
     pub fn connect_default() -> Result<Self, SocketError> {
-        let addr = Socket::inet_addr([127, 0, 0, 1], 5432);
         let socket = Socket::new(Socket::INET)?;
-        if socket.connect(&addr)?.is_pending() {
-            unreachable!("socket was set to non-blocking")
-        }
         let read_buf = ReadBuf::new();
         let write_buf = WriteBuf::new();
         Ok(Self { socket, read_buf, write_buf })
+    }
+
+    pub fn connect(&self) -> Poll<Result<(), SocketError>> {
+        let addr = Socket::inet_addr([127, 0, 0, 1], 5432);
+        self.socket.connect(&addr)
     }
 }
 
@@ -57,11 +59,7 @@ impl Postgres {
                     log::info!("notice: {}", msg.decode::<backend::NoticeResponse>().unwrap())
                 }
                 B::ParameterStatus => {} // TODO: pg: parameter status
-                _ => {
-                    // SAFETY: impossible: https://users.rust-lang.org/t/mutably-borrowed-in-previous-iteration-despite-no-chance-of-conflicting-borrow/83274/3
-                    let msg = unsafe { mem::transmute::<Message<'_>, Message<'_>>(msg) };
-                    return Poll::Ready(Ok(msg));
-                }
+                _ => return Poll::Ready(Ok(msg)),
             }
         }
     }
@@ -88,18 +86,8 @@ impl Postgres {
                 B::ParameterStatus => continue, // TODO: pg: parameter status
                 _ => {}
             }
-            // SAFETY: impossible: https://users.rust-lang.org/t/mutably-borrowed-in-previous-iteration-despite-no-chance-of-conflicting-borrow/83274/3
-            return Ok(unsafe { mem::transmute::<Message<'_>, Message<'_>>(msg) });
+            return Ok(msg);
         }
-    }
-
-    /// Read and decode one message.
-    ///
-    /// This converts `ErrorResponse` to `Result::Err`.
-    ///
-    /// This consume `NoticeResponse` and `ParameterStatus`.
-    pub fn decode_msg<'a, D: Decode<'a>>(&'a mut self) -> Result<D, Error> {
-        Ok(self.read_msg()?.decode_checked()?)
     }
 }
 
@@ -126,6 +114,12 @@ impl Postgres {
 impl fmt::Debug for Postgres {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("Postgres").field(&self.socket).finish()
+    }
+}
+
+impl AsFd for Postgres {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.socket.as_fd()
     }
 }
 

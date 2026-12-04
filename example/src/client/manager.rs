@@ -1,5 +1,5 @@
 use core::pin::Pin;
-use core::task::{Context, Waker};
+use core::task::{self, Context};
 
 use seryu::alloc::{MmapAlloc, Slab};
 use seryu::event::Interest;
@@ -8,7 +8,8 @@ use seryu::os::Socket;
 use crate::client::{Buffer, ClientFuture, ClientId, Handler};
 use crate::io::IoRegistry;
 use crate::log;
-use crate::shared::{Result, TaskId, error};
+use crate::shared::{self, Result};
+use crate::task::TaskId;
 
 const TASKS_CAP: usize = 24;
 
@@ -33,7 +34,7 @@ impl<H: Handler + Clone + Unpin> ClientManager<H> {
         let task_id = TaskId::new(id);
 
         if !self.slab.has_remaining() {
-            return error!("clients storage out of capacity");
+            return shared::error!("clients storage out of capacity");
         }
 
         IoRegistry::get().add(&socket, Interest::READ | Interest::WRITE, task_id)?;
@@ -58,7 +59,8 @@ impl<H: Handler + Clone + Unpin> ClientManager<H> {
         let mut client = unsafe { Pin::new_unchecked(client) };
 
         // poll client future
-        let mut cx = Context::from_waker(Waker::noop());
+        let waker = waker(TaskId::new(id));
+        let mut cx = Context::from_waker(&waker);
         if client.as_mut().poll(&mut cx).is_pending() {
             return;
         }
@@ -66,5 +68,26 @@ impl<H: Handler + Clone + Unpin> ClientManager<H> {
         // if poll returns `Ready`, deallocate client future
         let _ = IoRegistry::get().delete(client.socket());
         self.slab.remove_in_place(idx);
+    }
+}
+
+// ===== Waker =====
+
+fn waker(task_id: TaskId) -> task::Waker {
+    static VTABLE: task::RawWakerVTable = {
+        fn clone<T>(_: T) -> task::RawWaker {
+            todo!()
+        }
+        fn wake<T>(_: T) {
+            todo!()
+        }
+        task::RawWakerVTable::new(clone, wake, wake, drop)
+    };
+    unsafe { task::Waker::new(task_id.to_raw() as _, &VTABLE) }
+}
+
+impl From<&Context<'_>> for TaskId {
+    fn from(value: &Context<'_>) -> Self {
+        TaskId::from_raw(value.waker().data() as _)
     }
 }

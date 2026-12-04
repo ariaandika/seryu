@@ -38,7 +38,7 @@ impl NameGen {
             *byte = b'0';
         }
         self.0.set(Buf::from_ne_bytes(sb).swap_bytes());
-        s | u32::from_ne_bytes([marker, 0xff, 0xff, 0xff])
+        s | u32::from_ne_bytes([marker, 0, 0, 0])
     }
 
     pub fn next<N: Name>(&self) -> N {

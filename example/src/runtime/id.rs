@@ -3,6 +3,7 @@ use core::mem;
 use seryu::os::Signal;
 
 use crate::client::ClientId;
+use crate::db::Database;
 use crate::server::Server;
 use crate::shared::{AsGlobalId, GlobalId};
 use crate::task::TaskId;
@@ -21,6 +22,10 @@ impl AsGlobalId for ClientId {
     const GLOBAL_ID: GlobalId = Task::Client(ClientId::from_idx(0)).to_global_id();
 }
 
+impl AsGlobalId for Database {
+    const GLOBAL_ID: GlobalId = Task::Database.to_global_id();
+}
+
 // ===== Task =====
 
 #[derive(Debug, Clone, Copy)]
@@ -29,6 +34,7 @@ pub enum Task {
     Signal,
     Server,
     Client(ClientId),
+    Database,
 }
 
 impl Task {
