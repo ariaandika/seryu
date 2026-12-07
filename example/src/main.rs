@@ -97,8 +97,10 @@ fn main() -> Result<(), Error> {
 }
 
 async fn request_handler(request: Request, db: &Database) {
-    let mut conn = db.acquire().await.unwrap();
-    pg::example(&mut conn).await.unwrap();
+    let Ok(mut conn) = db.acquire().await else {
+        return;
+    };
+    let _ = pg::example(&mut conn).await;
 
     log::info!("{} {}", ByteStr::new(request.method()), ByteStr::new(request.target()));
     for header in request.headers() {

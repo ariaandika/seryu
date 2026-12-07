@@ -1,13 +1,21 @@
+use core_alloc::alloc::{Allocator, Global};
+
 use crate::task::{TaskId, queue};
 
 #[derive(Clone)]
-pub struct Scheduler {
-    queue: queue::Handle<TaskId>,
+pub struct Scheduler<A: Allocator = Global> {
+    queue: queue::Handle<TaskId, A>,
 }
 
 impl Scheduler {
     pub fn new() -> Self {
-        Self { queue: queue::Handle::new() }
+        Self::new_in(Global)
+    }
+}
+
+impl<A: Allocator> Scheduler<A> {
+    pub fn new_in(alloc: A) -> Self {
+        Self { queue: queue::Handle::new(alloc) }
     }
 
     pub fn schedule(&self, task: TaskId) {

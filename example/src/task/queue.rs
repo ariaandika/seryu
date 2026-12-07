@@ -5,8 +5,6 @@ use core::{marker, ops};
 
 use core_alloc::alloc;
 
-use crate::alloc::Brk;
-
 // ===== Ring =====
 
 const CAP: usize = 32;
@@ -87,38 +85,42 @@ impl<T> Ring<T> {
 
 // ===== Handle =====
 
-pub(super) struct Handle<T> {
+pub(super) struct Handle<T, A: Allocator> {
     ptr: NonNull<Ring<T>>,
+    alloc: A,
     _p: marker::PhantomData<Ring<T>>,
 }
 
-impl<T> Drop for Handle<T> {
+impl<T, A: Allocator> Drop for Handle<T, A> {
     fn drop(&mut self) {
         self.ref_dec();
         if self.ref_count.get() == 0 {
-            unsafe { Brk.deallocate(self.ptr.cast(), Ring::<T>::layout()) };
+            unsafe { self.alloc.deallocate(self.ptr.cast(), Ring::<T>::layout()) };
         }
     }
 }
 
-impl<T> Handle<T> {
-    pub fn new() -> Self {
-        let Ok(ptr) = Brk.allocate(Ring::<T>::layout()) else {
-            alloc::handle_alloc_error(Ring::<T>::layout())
-        };
+impl<T, A: Allocator> Handle<T, A> {
+    pub fn new(alloc: A) -> Self {
+        let layout = Ring::<T>::layout();
+        let Ok(ptr) = alloc.allocate(layout) else { alloc::handle_alloc_error(layout) };
         unsafe { ptr.cast().write(Ring::<T>::new()) };
-        Self { ptr: ptr.cast(), _p: marker::PhantomData }
+        Self::from_raw(ptr.cast(), alloc)
+    }
+
+    fn from_raw(ptr: NonNull<Ring<T>>, alloc: A) -> Self {
+        Self { ptr, alloc, _p: marker::PhantomData }
     }
 }
 
-impl<T> Clone for Handle<T> {
+impl<T, A: Allocator + Clone> Clone for Handle<T, A> {
     fn clone(&self) -> Self {
         self.ref_inc();
-        Self { ptr: self.ptr, _p: marker::PhantomData }
+        Self::from_raw(self.ptr, self.alloc.clone())
     }
 }
 
-impl<T> ops::Deref for Handle<T> {
+impl<T, A: Allocator> ops::Deref for Handle<T, A> {
     type Target = Ring<T>;
 
     fn deref(&self) -> &Self::Target {

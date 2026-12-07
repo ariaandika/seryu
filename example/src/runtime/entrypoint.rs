@@ -4,7 +4,7 @@ use core::arch::naked_asm;
 use genos::env::Stack;
 use genos::process;
 
-use crate::alloc::Brk;
+use crate::alloc::GlobalAlloc;
 
 // ===== entrypoint =====
 
@@ -41,4 +41,4 @@ fn rust_eh_personality() {}
 // ===== global allocator =====
 
 #[global_allocator]
-static ALLOC: Brk = Brk;
+static ALLOC: GlobalAlloc = GlobalAlloc::new_global();

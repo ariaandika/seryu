@@ -1,11 +1,7 @@
-use core::alloc::{Allocator, Layout};
 use core::cell::{Cell, UnsafeCell};
 use core::ops;
-use core::ptr::NonNull;
 
-use core_alloc::alloc;
-
-use crate::alloc::Brk as Alloc;
+use crate::alloc::StaticRef;
 use crate::pg::Postgres;
 use crate::task::{Scheduler, TaskId};
 
@@ -22,6 +18,8 @@ pub struct Shared {
     state: UnsafeCell<ConnState>,
 }
 
+pub type SharedHandle = StaticRef<Shared>;
+
 enum ConnState {
     Create,
     Ok,
@@ -29,12 +27,11 @@ enum ConnState {
 
 impl Shared {
     pub fn new(db_task: TaskId, user: &'static str, global: Scheduler, conn: Postgres) -> Self {
-        let local = Scheduler::new();
         Self {
             db_task,
             user,
             global,
-            local,
+            local: Scheduler::new(),
             owner: Cell::new(None),
             conn: UnsafeCell::new(conn),
             state: UnsafeCell::new(ConnState::Create),
@@ -57,50 +54,20 @@ impl Shared {
         self.db_task
     }
 
-    pub fn acquire(&self, id: TaskId) -> Result<OwnedHandle, TaskId> {
-        match self.owner.get() {
+    pub fn acquire(handle: &SharedHandle, id: TaskId) -> Result<OwnedHandle, TaskId> {
+        match handle.owner.get() {
             None => {
-                self.owner.set(Some(id));
-                Ok(OwnedHandle(NonNull::from_ref(self)))
+                handle.owner.set(Some(id));
+                Ok(OwnedHandle(*handle))
             }
             Some(id) => Err(id),
         }
     }
 }
 
-// ===== SharedHandle =====
-
-pub struct SharedHandle(NonNull<Shared>);
-
-impl SharedHandle {
-    pub fn new(db_task: TaskId, user: &'static str, scheduler: Scheduler, conn: Postgres) -> Self {
-        let layout = Layout::new::<Shared>();
-        let Ok(ptr) = Alloc.allocate(layout) else { alloc::handle_alloc_error(layout) };
-        unsafe {
-            ptr.cast()
-                .write(Shared::new(db_task, user, scheduler, conn))
-        };
-        Self(ptr.cast())
-    }
-}
-
-impl ops::Deref for SharedHandle {
-    type Target = Shared;
-
-    fn deref(&self) -> &Self::Target {
-        unsafe { self.0.as_ref() }
-    }
-}
-
-impl Clone for SharedHandle {
-    fn clone(&self) -> Self {
-        Self(self.0)
-    }
-}
-
 // ===== OwnedHandle =====
 
-pub struct OwnedHandle(NonNull<Shared>);
+pub struct OwnedHandle(SharedHandle);
 
 impl Drop for OwnedHandle {
     fn drop(&mut self) {
@@ -108,6 +75,7 @@ impl Drop for OwnedHandle {
     }
 }
 
+#[expect(unsafe_code, reason = "`OwnedHandle` exclusive reference wrapper")]
 impl OwnedHandle {
     pub fn get(&self) -> &Postgres {
         debug_assert!(self.owner.get().is_some());
@@ -136,6 +104,6 @@ impl ops::Deref for OwnedHandle {
     type Target = Shared;
 
     fn deref(&self) -> &Self::Target {
-        unsafe { self.0.as_ref() }
+        &self.0
     }
 }

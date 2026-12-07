@@ -4,7 +4,7 @@ use core::task::{Context, Poll, ready};
 use seryu::postgres::frontend;
 
 use crate::db::Connection;
-use crate::db::shared::SharedHandle;
+use crate::db::shared::{Shared, SharedHandle};
 use crate::pg::startup::Startup;
 use crate::shared::Result;
 use crate::task::TaskId;
@@ -42,7 +42,7 @@ impl Future for Acquire {
 
         loop {
             match &mut me.phase {
-                Phase::Acquire { queue } => match me.shared.acquire(id) {
+                Phase::Acquire { queue } => match Shared::acquire(&me.shared, id) {
                     Ok(handle) => {
                         let mut conn = Connection::new(handle);
                         if conn.need_startup() {
