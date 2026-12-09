@@ -6,6 +6,7 @@ extern crate alloc as core_alloc;
 
 pub mod alloc;
 pub mod event;
+pub mod mem;
 pub mod os;
 
 pub mod async_rt;
