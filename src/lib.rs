@@ -5,6 +5,7 @@
 extern crate alloc as core_alloc;
 
 pub mod alloc;
+pub mod cell;
 pub mod event;
 pub mod mem;
 pub mod os;
