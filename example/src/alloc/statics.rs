@@ -3,8 +3,10 @@ use core::mem::MaybeUninit;
 use core::ptr::{self, NonNull};
 use core::{fmt, marker, ops};
 
-use core_alloc::alloc;
 use genos::mem;
+use seryu::alloc;
+
+// ===== StaticAlloc =====
 
 #[derive(Debug, Clone, Copy)]
 pub struct StaticAlloc;
@@ -12,11 +14,6 @@ pub struct StaticAlloc;
 impl StaticAlloc {
     pub const fn new_global() -> Self {
         Self
-    }
-
-    fn alloc(&self, layout: Layout) -> NonNull<[u8]> {
-        self.allocate(layout)
-            .unwrap_or_else(|_| alloc::handle_alloc_error(layout))
     }
 }
 
@@ -54,15 +51,6 @@ unsafe impl GlobalAlloc for StaticAlloc {
     }
 }
 
-#[cold]
-fn layout_error(cap: usize, layout: Layout) -> ! {
-    panic!(
-        "failed to allocate capacity of `{cap}` for element with size of `{}` and align of `{}`",
-        layout.size(),
-        layout.align()
-    );
-}
-
 // ===== StaticRef =====
 
 /// A statically allocated, shared value.
@@ -78,7 +66,14 @@ impl<T: ?Sized> StaticRef<T> {
     where
         T: Sized,
     {
-        Static::new(value).freeze()
+        Self::new_in(value, StaticAlloc)
+    }
+
+    pub fn new_in<A: Allocator>(value: T, alloc: A) -> Self
+    where
+        T: Sized,
+    {
+        Static::new_in(value, alloc).freeze()
     }
 
     fn from_raw(ptr: NonNull<T>) -> Self {
@@ -126,18 +121,14 @@ pub struct Static<T: ?Sized> {
 
 #[expect(unsafe_code, reason = "`Static` pointer wrapper")]
 impl<T: ?Sized> Static<T> {
-    pub fn new(value: T) -> Self
+    pub fn new_in<A: Allocator>(value: T, alloc: A) -> Self
     where
         T: Sized,
     {
-        let ptr = StaticAlloc.alloc(Layout::new::<T>()).cast();
+        let ptr = alloc::alloc_in(Layout::new::<T>(), &alloc).cast();
         // SAFETY: allocation success, thus its valid pointer
         unsafe { ptr.write(value) };
         Self::from_raw(ptr)
-    }
-
-    fn from_raw(ptr: NonNull<T>) -> Self {
-        Self { ptr, phantom: marker::PhantomData }
     }
 
     fn get(&self) -> &T {
@@ -151,23 +142,34 @@ impl<T: ?Sized> Static<T> {
     }
 }
 
-impl<T> Static<[T]> {
-    pub fn new_uninit_slice(len: usize) -> Static<[MaybeUninit<T>]> {
+impl<T: ?Sized> Static<T> {
+    pub fn new_uninit_slice_in<A: Allocator>(len: usize, alloc: A) -> Static<[MaybeUninit<T>]>
+    where
+        T: Sized,
+    {
         let Ok(layout) = Layout::array::<T>(len) else {
-            layout_error(len, Layout::new::<T>());
+            alloc::layout_array_overflow(Layout::new::<T>(), len);
         };
-        let ptr = StaticAlloc.alloc(layout).cast::<MaybeUninit<T>>();
+        let ptr = alloc::alloc_in(layout, &alloc).cast::<MaybeUninit<T>>();
         Static::from_raw(ptr.cast_slice(len))
     }
-}
 
-impl<T: ?Sized> Static<T> {
+    fn from_raw(ptr: NonNull<T>) -> Self {
+        Self { ptr, phantom: marker::PhantomData }
+    }
+
     pub fn into_raw(self) -> NonNull<T> {
         self.ptr
     }
 
     pub fn freeze(self) -> StaticRef<T> {
         StaticRef::from_raw(self.ptr)
+    }
+}
+
+impl<T> Static<[T]> {
+    pub fn new_uninit_slice(len: usize) -> Static<[MaybeUninit<T>]> {
+        Static::new_uninit_slice_in(len, StaticAlloc)
     }
 }
 
