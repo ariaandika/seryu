@@ -51,7 +51,8 @@ unsafe impl GlobalAlloc for MmapAlloc {
 
     #[inline]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        let _ = mmap::munmap(ptr.cast(), layout.size());
+        // SAFETY: caller guarantee deallocation safety
+        let _ = unsafe { mmap::munmap(ptr.cast(), layout.size()) };
     }
 
     #[inline]

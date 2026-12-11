@@ -1,12 +1,17 @@
 use core::alloc::{AllocError, Allocator, GlobalAlloc, Layout};
 use core::mem::MaybeUninit;
 use core::ptr::{self, NonNull};
-use core::{fmt, marker, ops};
+use core::{ffi, fmt, marker, ops};
 
 use genos::mem;
 use seryu::alloc;
 
 // ===== StaticAlloc =====
+
+fn brk(val: *mut ffi::c_void) -> NonNull<ffi::c_void> {
+    // SAFETY: this the only place where `brk` being used
+    unsafe { mem::brk(val) }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct StaticAlloc;
@@ -20,11 +25,11 @@ impl StaticAlloc {
 #[expect(unsafe_code, reason = "impl Allocator for StaticAlloc")]
 unsafe impl Allocator for StaticAlloc {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        let og = mem::brk(0 as _);
+        let og = brk(0 as _);
         let pad = og.align_offset(layout.align());
 
         let total = layout.size() + pad;
-        let res = mem::brk(unsafe { og.add(total) }.as_ptr());
+        let res = brk(unsafe { og.add(total) }.as_ptr());
 
         if res == og {
             return Err(AllocError);

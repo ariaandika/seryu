@@ -13,7 +13,7 @@ dependencies = [
 [[package]]
 name = "genos"
 version = "0.1.0"
-source = "git+https://github.com/ariaandika/genos.git?rev=8dcf731#8dcf7316d6e365c455353ca7e35a612b528d408c"
+source = "git+https://github.com/ariaandika/genos.git?rev=6e6d174#6e6d1747dae681237469199e0369552dd99c3c18"
 
 [[package]]
 name = "seryu"
