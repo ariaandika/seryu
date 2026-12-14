@@ -19,7 +19,7 @@ use crate::io::{IoEvents, IoRegistry};
 use crate::runtime::{Runtime, Task};
 use crate::server::Server;
 use crate::shared::Error;
-use crate::task::{Scheduler, TaskId};
+use crate::task::{Context, Scheduler};
 
 // shared
 mod log;
@@ -50,11 +50,9 @@ fn main() -> Result<(), Error> {
     log::Stdout::allocate();
     IoRegistry::new_strict()?;
 
-    let sched = Scheduler::new();
-
     // ===== Tasks =====
 
-    let db = Database::new("deuzo", &sched)?;
+    let db = Database::new("deuzo")?;
     let server = Server::new([127, 0, 0, 1], 4040)?;
 
     let handler = |req| request_handler(req, &db);
@@ -62,34 +60,32 @@ fn main() -> Result<(), Error> {
 
     // ===== Runtime =====
 
+    let sched = Scheduler::new();
     let mut rt = Runtime::new()?;
     let mut io_events = IoEvents::new();
 
     while rt.run() {
-        let Some(event) = io_events.next() else {
-            log::Stdout::flush();
-            io_events.wait()?;
-            continue;
-        };
-
-        let mut poll = |id: TaskId| {
-            match Task::from_task_id(id) {
-                Task::Signal => rt.poll_signal(),
-                Task::Server => {
-                    while let Some(socket) = server.poll()? {
-                        let _ = clients.add(socket);
-                    }
+        let task = match sched.pop_task() {
+            Some(task) => task,
+            None => match io_events.next() {
+                Some(ev) => ev.id(),
+                None => {
+                    log::Stdout::flush();
+                    io_events.wait()?;
+                    continue;
                 }
-                Task::Client(id) => clients.poll(id),
-                Task::Database => db.poll(),
-            }
-            Ok::<_, Error>(())
+            },
         };
-
-        let _ = poll(event.id());
-
-        while let Some(task) = sched.pop_task() {
-            let _ = poll(task);
+        let mut cx = Context::new(task, &sched);
+        match Task::from_task_id(task) {
+            Task::Signal => rt.poll_signal(),
+            Task::Server => {
+                while let Some(socket) = server.poll()? {
+                    let _ = clients.add(socket);
+                }
+            }
+            Task::Client(id) => clients.poll(id, &mut cx),
+            Task::Database => db.poll(&mut cx),
         }
     }
 

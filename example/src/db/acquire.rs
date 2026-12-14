@@ -1,5 +1,5 @@
 use core::pin::Pin;
-use core::task::{Context, Poll, ready};
+use core::task::{self, Poll, ready};
 
 use seryu::postgres::frontend;
 
@@ -7,7 +7,7 @@ use crate::db::Connection;
 use crate::db::shared::{Shared, SharedHandle};
 use crate::pg::startup::Startup;
 use crate::shared::Result;
-use crate::task::TaskId;
+use crate::task::Context;
 
 pub struct Acquire {
     phase: Phase,
@@ -36,15 +36,16 @@ impl Acquire {
 impl Future for Acquire {
     type Output = Result<Connection>;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+    fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
         let me = self.get_mut();
-        let id = TaskId::from(&*cx);
+        let cx2 = Context::from_cx(cx);
+        let id = cx2.task_id();
 
         loop {
             match &mut me.phase {
                 Phase::Acquire { queue } => match Shared::acquire(&me.shared, id) {
                     Ok(handle) => {
-                        let mut conn = Connection::new(handle);
+                        let mut conn = Connection::new(handle, cx2.scheduler().clone());
                         if conn.need_startup() {
                             conn.write_startup(&frontend::Startup {
                                 user: me.shared.user(),

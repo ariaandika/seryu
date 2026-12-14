@@ -8,7 +8,6 @@ use crate::task::{Scheduler, TaskId};
 pub struct Shared {
     db_task: TaskId,
     user: &'static str,
-    global: Scheduler,
     local: Scheduler,
 
     // `conn` exclusive owner
@@ -26,20 +25,15 @@ enum ConnState {
 }
 
 impl Shared {
-    pub fn new(db_task: TaskId, user: &'static str, global: Scheduler, conn: Postgres) -> Self {
+    pub fn new(db_task: TaskId, user: &'static str, conn: Postgres) -> Self {
         Self {
             db_task,
             user,
-            global,
             local: Scheduler::new(),
             owner: Cell::new(None),
             conn: UnsafeCell::new(conn),
             state: UnsafeCell::new(ConnState::Create),
         }
-    }
-
-    pub fn global(&self) -> &Scheduler {
-        &self.global
     }
 
     pub fn local(&self) -> &Scheduler {

@@ -1,5 +1,4 @@
 use core::pin::Pin;
-use core::task::{self, Context};
 
 use seryu::alloc::{MmapAlloc, Slab};
 use seryu::event::Interest;
@@ -9,7 +8,7 @@ use crate::client::{Buffer, ClientFuture, ClientId, Handler};
 use crate::io::IoRegistry;
 use crate::log;
 use crate::shared::{self, Result};
-use crate::task::TaskId;
+use crate::task::{Context, TaskId};
 
 const TASKS_CAP: usize = 24;
 
@@ -47,7 +46,7 @@ impl<H: Handler + Clone + Unpin> ClientManager<H> {
     /// Poll client with given id.
     ///
     /// This may be called on an I/O event.
-    pub fn poll(&mut self, id: ClientId) {
+    pub fn poll(&mut self, id: ClientId, cx: &mut Context) {
         // lookup client future
         let idx = id.to_idx();
         let Some(client) = self.slab.get_mut(idx) else {
@@ -58,9 +57,11 @@ impl<H: Handler + Clone + Unpin> ClientManager<H> {
         // SAFETY: slab allocation never move, client will be dropped in place
         let mut client = unsafe { Pin::new_unchecked(client) };
 
+        // create `Context`
+        let mut data = cx.std_context();
+        let mut cx = data.context();
+
         // poll client future
-        let waker = waker(TaskId::new(id));
-        let mut cx = Context::from_waker(&waker);
         if client.as_mut().poll(&mut cx).is_pending() {
             return;
         }
@@ -68,26 +69,5 @@ impl<H: Handler + Clone + Unpin> ClientManager<H> {
         // if poll returns `Ready`, deallocate client future
         let _ = IoRegistry::get().delete(client.socket());
         self.slab.remove_in_place(idx);
-    }
-}
-
-// ===== Waker =====
-
-fn waker(task_id: TaskId) -> task::Waker {
-    static VTABLE: task::RawWakerVTable = {
-        fn clone<T>(_: T) -> task::RawWaker {
-            todo!()
-        }
-        fn wake<T>(_: T) {
-            todo!()
-        }
-        task::RawWakerVTable::new(clone, wake, wake, drop)
-    };
-    unsafe { task::Waker::new(task_id.to_raw() as _, &VTABLE) }
-}
-
-impl From<&Context<'_>> for TaskId {
-    fn from(value: &Context<'_>) -> Self {
-        TaskId::from_raw(value.waker().data() as _)
     }
 }
