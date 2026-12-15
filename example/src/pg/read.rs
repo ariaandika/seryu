@@ -1,10 +1,8 @@
 use core::mem::MaybeUninit;
-use core::slice;
 use core::task::{Context, Poll, ready};
 
 use core_alloc::boxed::Box;
 use seryu::alloc::MmapAlloc;
-use seryu::bytes::Buf;
 use seryu::os::{ReadError, Socket};
 use seryu::postgres::DecodeError;
 use seryu::postgres::backend::Message;
@@ -25,20 +23,6 @@ impl ReadBuf {
     pub fn new() -> Self {
         let buf = Box::map(Box::new_uninit_in(MmapAlloc), |e| e.transpose());
         Self { buf, len: 0, off: 0 }
-    }
-}
-
-// ===== impl Buf =====
-
-impl<'a> Buf<'a> for &'a mut ReadBuf {
-    fn as_bytes(&self) -> &'a [u8] {
-        unsafe {
-            slice::from_raw_parts(self.buf.as_ptr().add(self.off).cast(), self.len - self.off)
-        }
-    }
-
-    fn advance(&mut self, count: usize) {
-        self.off = self.len.min(self.off + count);
     }
 }
 
@@ -72,6 +56,23 @@ impl ReadBuf {
 
 impl ReadBuf {
     pub fn read_msg(&mut self) -> Result<Option<Message<'_>>, DecodeError> {
-        Message::read(self)
+        let mut bytes = as_bytes(&*self.buf, self.off, self.len);
+        let base = bytes.as_ptr();
+        let msg = Message::read(&mut bytes)?;
+
+        let read = unsafe { bytes.as_ptr().offset_from_unsigned(base) };
+        advance(&mut self.off, self.len, read);
+
+        Ok(msg)
     }
+}
+
+// as standalone function to not borrow the entire `self` lifetime
+
+fn as_bytes(buf: &[MaybeUninit<u8>], off: usize, len: usize) -> &[u8] {
+    unsafe { buf.get_unchecked(off..len).assume_init_ref() }
+}
+
+fn advance(off: &mut usize, len: usize, count: usize) {
+    *off = len.min(*off + count);
 }

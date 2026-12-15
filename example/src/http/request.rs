@@ -2,7 +2,6 @@ use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 use core::{hint, slice};
 
-use seryu::bytes::Buf;
 use seryu::h1::{self, ParseError};
 
 const MAX_HEADERS: usize = 24;
@@ -51,14 +50,17 @@ pub struct RequestData {
 }
 
 impl RequestData {
-    pub fn read<'a, B: Buf<'a>>(
-        mut bytes: B,
+    pub fn read<'a>(
+        bytes: &mut &'a [u8],
         request: &'a mut MaybeUninit<RequestData>,
     ) -> Result<Option<&'a mut RequestData>, ParseError> {
-        let Some(req_bytes) = Self::scan(bytes.as_bytes()) else {
+        let Some(req_bytes) = Self::scan(bytes) else {
             return Ok(None);
         };
-        bytes.advance(req_bytes.len());
+        let Some(req_bytes) = bytes.split_off(..req_bytes.len()) else {
+            // SAFETY: `req_bytes` is subset of `bytes`
+            unsafe { hint::unreachable_unchecked() }
+        };
         Self::parse(req_bytes, request).map(Some)
     }
 

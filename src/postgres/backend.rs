@@ -1,7 +1,6 @@
 //! Postgres backend messages.
 use core::ffi::CStr;
 
-use crate::bytes::Buf;
 use crate::postgres::row::Rows;
 use crate::postgres::{Column, Columns, Decode, DecodeError, Decoder, Params, Row};
 use crate::{fmt, matches};
@@ -21,8 +20,8 @@ impl<'a> Message<'a> {
     ///
     /// Returns `None` if there is not enough bytes.
     #[inline]
-    pub fn read<B: Buf<'a>>(mut bytes: B) -> Result<Option<Self>, DecodeError> {
-        let Some(header) = bytes.as_bytes().first_chunk::<PREFIX_SIZE>() else {
+    pub fn read(bytes: &mut &'a [u8]) -> Result<Option<Self>, DecodeError> {
+        let Some(header) = bytes.first_chunk::<PREFIX_SIZE>() else {
             return Ok(None);
         };
 
@@ -34,10 +33,9 @@ impl<'a> Message<'a> {
             return Err(DecodeError::Malformed);
         }
 
-        let Some(message) = bytes.as_bytes().get(..len + MSGTYPE_SIZE) else {
+        let Some(message) = bytes.split_off(..len + MSGTYPE_SIZE) else {
             return Ok(None);
         };
-        bytes.advance(message.len());
         Ok(Some(Self(message)))
     }
 
