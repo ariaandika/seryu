@@ -13,14 +13,16 @@ fn test_read_line() {
         };
         ($b:literal, $line:literal, $rest:literal) => {
             let mut bytes: &[u8] = $b;
-            assert_eq!(h1::read_line(&mut bytes).unwrap(), $line);
+            let line = h1::read_line(bytes).unwrap();
+            assert_eq!(line, $line);
+            bytes = &bytes[line.len() + 1..];
             assert_eq!(bytes, $rest);
         };
     }
 
-    test_me!(b"Host: example.com\r\n", b"Host: example.com");
-    test_me!(b"H\r\n", b"H");
-    test_me!(b"\r\n", b"");
+    test_me!(b"Host: example.com\r\n", b"Host: example.com\r");
+    test_me!(b"H\r\n", b"H\r");
+    test_me!(b"\r\n", b"\r");
 
     test_me!(b"Host: example.com\n", b"Host: example.com");
     test_me!(b"H\n", b"H");
@@ -112,7 +114,10 @@ fn test_parse_request() {
     let message = b"GET / HTTP/1.1\r\nHost:  example.com\r\nContent-Length:127\n\n";
     let mut reader = &message[..];
 
-    let line = h1::read_line(&mut reader).unwrap();
+    let line = h1::read_line(reader).unwrap();
+    reader = &reader[line.len() + 1..];
+    let line = line.trim_suffix(b"\r");
+
     let reqline = RequestLine::parse(line).unwrap();
 
     assert_eq!(reqline.method, b"GET");
@@ -123,7 +128,9 @@ fn test_parse_request() {
     let mut fields = Fields::new(&mut fields);
 
     loop {
-        let line = h1::read_line(&mut reader).unwrap();
+        let line = h1::read_line(reader).unwrap();
+        reader = &reader[line.len() + 1..];
+        let line = line.trim_suffix(b"\r");
         if line.is_empty() {
             break;
         }

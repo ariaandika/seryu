@@ -1,6 +1,6 @@
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
-use core::slice;
+use core::{hint, slice};
 
 use seryu::bytes::Buf;
 use seryu::h1::{self, ParseError};
@@ -65,7 +65,7 @@ impl RequestData {
     fn scan(mut bytes: &[u8]) -> Option<&[u8]> {
         let base = bytes.as_ptr();
 
-        while !h1::read_line(&mut bytes)?.is_empty() {}
+        while !read_line(&mut bytes)?.is_empty() {}
 
         unsafe {
             let read = bytes.as_ptr().offset_from_unsigned(base);
@@ -77,10 +77,7 @@ impl RequestData {
         mut bytes: &[u8],
         request: &'a mut MaybeUninit<RequestData>,
     ) -> Result<&'a mut RequestData, h1::ParseError> {
-        // find request line delimiter
-        let Some(line) = h1::read_line(&mut bytes) else {
-            return Err(h1::ParseError::InsufficientBytes);
-        };
+        let line = read_line(&mut bytes).ok_or(h1::ParseError::InsufficientBytes)?;
 
         // parse request
         let req = h1::RequestLine::parse(line)?;
@@ -96,9 +93,7 @@ impl RequestData {
 
         loop {
             // find header line delimiter
-            let Some(line) = h1::read_line(&mut bytes) else {
-                return Err(h1::ParseError::InsufficientBytes);
-            };
+            let line = read_line(&mut bytes).ok_or(h1::ParseError::InsufficientBytes)?;
             if line.is_empty() {
                 break;
             }
@@ -121,4 +116,18 @@ impl RequestData {
         // SAFETY: all fields initialized
         Ok(unsafe { request.assume_init_mut() })
     }
+}
+
+fn read_line<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let line = h1::read_line(bytes)?;
+    let Some(line) = bytes.split_off(..line.len() + 1) else {
+        // SAFETY: `line` exclude the `\n`, so `line.len() + 1` is in bounds of `bytes`
+        unsafe { hint::unreachable_unchecked() }
+    };
+    let line = match line {
+        [line @ .., b'\r', b'\n'] => line,
+        [line @ .., b'\n'] => line,
+        _ => line,
+    };
+    Some(line)
 }
