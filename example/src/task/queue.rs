@@ -51,6 +51,10 @@ impl<T> Ring<T> {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.head.get() == self.tail.get()
+    }
+
     pub fn push(&self, value: T) -> Result<(), T> {
         let Self { head, tail, .. } = self;
 

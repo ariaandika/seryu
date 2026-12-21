@@ -1,91 +1,51 @@
-use core::pin::Pin;
-use core::task::{self, Poll, ready};
+use core::pin;
+use core::task::{self, Poll};
 
-use seryu::postgres::frontend;
-
-use crate::db::Connection;
-use crate::db::shared::{Shared, SharedHandle};
-use crate::pg::startup::Startup;
-use crate::shared::Result;
+use crate::db::{ConnHandle, SharedDb};
 use crate::task::Context;
 
+/// A future for queueing a db connection.
+#[must_use = "futures do nothing unless you `.await` or poll them"]
 pub struct Acquire {
-    phase: Phase,
-    shared: SharedHandle,
+    is_queued: bool,
+    shared: SharedDb,
 }
 
-enum Phase {
-    Acquire { queue: bool },
-    Startup(Startup, Option<Connection>),
+impl Acquire {
+    /// Creates new [`Acquire`].
+    pub(super) fn new(shared: SharedDb) -> Self {
+        Self { is_queued: false, shared }
+    }
 }
 
 impl Drop for Acquire {
     fn drop(&mut self) {
-        if matches!(self.phase, Phase::Acquire { queue: true }) {
-            todo!("enqued acquire cancellation")
+        if self.is_queued {
+            todo!("enqued `Acquire` cancellation")
         }
     }
 }
 
-impl Acquire {
-    pub(super) fn new(shared: SharedHandle) -> Self {
-        Self { phase: Phase::Acquire { queue: false }, shared }
-    }
-}
-
 impl Future for Acquire {
-    type Output = Result<Connection>;
+    type Output = ConnHandle;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
+    fn poll(self: pin::Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
         let me = self.get_mut();
         let cx2 = Context::from_cx(cx);
-        let id = cx2.task_id();
+        let task = cx2.task_id();
 
-        loop {
-            match &mut me.phase {
-                Phase::Acquire { queue } => match Shared::acquire(&me.shared, id) {
-                    Ok(handle) => {
-                        let mut conn = Connection::new(handle, cx2.scheduler().clone());
-                        if conn.need_startup() {
-                            conn.write_startup(&frontend::Startup {
-                                user: me.shared.user(),
-                                database: None,
-                                replication: None,
-                            })?;
-                            me.phase = Phase::Startup(Startup::new(), Some(conn));
-                            continue;
-                        }
-                        me.phase = Phase::Acquire { queue: false };
-                        return Poll::Ready(Ok(conn));
-                    }
-                    Err(_) => {
-                        if !*queue {
-                            me.shared.local().schedule(id);
-                            *queue = true;
-                        }
-                        return Poll::Pending;
-                    }
-                },
-                Phase::Startup(phase, conn_opt) => {
-                    let conn = conn_opt.as_mut().expect("poll after ready");
-                    ready!(conn.poll_flush(cx))?;
-
-                    let res = loop {
-                        let msg = ready!(conn.poll_msg(cx))?;
-                        if let Poll::Ready(res) = phase.poll_msg(msg) {
-                            break res;
-                        }
-                    };
-
-                    let mut conn = conn_opt.take().expect("poll after ready");
-                    return Poll::Ready(match res {
-                        Ok(()) => {
-                            conn.set_startup();
-                            Ok(conn)
-                        }
-                        Err(err) => Err(err.into()),
-                    });
+        match me.shared.acquire(cx2.scheduler()) {
+            Some(conn) => {
+                me.is_queued = false;
+                let conn = ConnHandle::new(conn, me.shared.clone(), cx2.scheduler().clone());
+                Poll::Ready(conn)
+            }
+            None => {
+                if !me.is_queued {
+                    me.shared.queue().schedule(task);
+                    me.is_queued = true;
                 }
+                Poll::Pending
             }
         }
     }

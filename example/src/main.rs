@@ -12,8 +12,9 @@ extern crate alloc as core_alloc;
 
 use core::byte_str::ByteStr;
 
+use crate::alloc::Shared;
 use crate::client::{ClientManager, handler_fn};
-use crate::db::Database;
+use crate::db::{Database, DbHandle};
 use crate::http::Request;
 use crate::io::{IoEvents, IoRegistry};
 use crate::runtime::{Runtime, Task};
@@ -50,12 +51,13 @@ fn main() -> Result<(), Error> {
     log::Stdout::allocate();
     IoRegistry::new_strict()?;
 
-    // ===== Tasks =====
+    // ===== Startup =====
 
-    let db = Database::new("deuzo")?;
+    let mut db = Database::new(Shared::from_static("deuzo"));
     let server = Server::new([127, 0, 0, 1], 4040)?;
 
-    let handler = |req| request_handler(req, &db);
+    let db_handle = db.handle();
+    let handler = |req| request_handler(req, db_handle.clone());
     let mut clients = ClientManager::new(handler_fn(handler));
 
     // ===== Runtime =====
@@ -85,17 +87,15 @@ fn main() -> Result<(), Error> {
                 }
             }
             Task::Client(id) => clients.poll(id, &mut cx),
-            Task::Database => db.poll(&mut cx),
+            Task::Database(id) => db.drive(id, &mut cx),
         }
     }
 
     Ok(())
 }
 
-async fn request_handler(request: Request, db: &Database) {
-    let Ok(mut conn) = db.acquire().await else {
-        return;
-    };
+async fn request_handler(request: Request, db: DbHandle) {
+    let mut conn = db.acquire().await;
     let _ = pg::example(&mut conn).await;
 
     log::info!("{} {}", ByteStr::new(request.method()), ByteStr::new(request.target()));

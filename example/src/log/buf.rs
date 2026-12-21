@@ -1,7 +1,7 @@
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 
-use crate::alloc::Static;
+use crate::alloc;
 
 pub struct Buffer {
     ptr: NonNull<u8>,
@@ -34,7 +34,8 @@ impl Buffer {
     }
 
     pub fn alloc_static(cap: usize) -> Buffer {
-        let ptr = Static::<[u8]>::new_uninit_slice(cap).into_raw();
+        let layout = alloc::layout_array::<u8>(cap);
+        let ptr = alloc::alloc_in(layout, &alloc::Global);
         Self { ptr: ptr.cast(), len: 0, cap }
     }
 

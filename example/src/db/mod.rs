@@ -1,15 +1,21 @@
-pub use database::Database;
-pub use connection::Connection;
+pub use handle::{ConnHandle, DbHandle};
+pub use conn::ConnId;
+
+pub use driver::Database;
 pub use acquire::Acquire;
 
-// Shared
-mod shared;
+use conn::{ConnState, OwnedConn, Session};
+use db::{SharedDb, DbState};
+use pool::Pool;
 
-// Connection
-mod connection;
+// States
+mod conn;
+mod pool;
+mod db;
 
 // Futures
 mod acquire;
 
-// Task
-mod database;
+// Public
+mod driver;
+mod handle;

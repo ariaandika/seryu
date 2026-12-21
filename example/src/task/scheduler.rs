@@ -18,6 +18,10 @@ impl<A: Allocator> Scheduler<A> {
         Self { queue: queue::Handle::new(alloc) }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+
     pub fn schedule(&self, task: TaskId) {
         if self.queue.push(task).is_err() {
             panic!("scheduler is out of capacity")

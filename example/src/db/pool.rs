@@ -1,0 +1,65 @@
+use core::cell::{Cell, RefCell};
+
+use core_alloc::vec::Vec;
+use seryu::alloc::Slab;
+
+use crate::alloc::{Global, Locked, Shared, SharedLock};
+use crate::db::{ConnId, ConnState, OwnedConn, Session};
+
+const MAX_CONN: usize = 4;
+
+pub struct Pool {
+    count: Cell<usize>,
+    idle: RefCell<Vec<ConnId, Global>>,
+    conns: RefCell<Slab<SharedLock<ConnState>, Global>>,
+}
+
+impl Pool {
+    pub fn new() -> Self {
+        Self {
+            count: Cell::new(0),
+            idle: RefCell::new(Vec::with_capacity(MAX_CONN)),
+            conns: RefCell::new(Slab::new(MAX_CONN, Global)),
+        }
+    }
+
+    pub fn can_create_conn(&self) -> bool {
+        self.count.get() < MAX_CONN
+    }
+}
+
+impl Pool {
+    // ===== Resource Lifetime =====
+
+    pub fn create(&self, session: Session) -> OwnedConn {
+        let mut conns = self.conns.borrow_mut();
+        let conn = ConnState::from_startup(ConnId::new(conns.peek_key()), session);
+        let conn = SharedLock::new(Shared::new(Locked::<_, ()>::new(conn), &Global));
+        let owned = conn.try_lock().expect("just been created");
+        let res = conns.insert(conn);
+        if res.is_err() {
+            panic!("max connection exceeded")
+        }
+        self.count.update(|e| e + 1);
+        OwnedConn::new(owned)
+    }
+}
+
+impl Pool {
+    // ===== Resource Acquisition =====
+
+    pub fn acquire(&self) -> Option<OwnedConn> {
+        let id = self.idle.borrow_mut().pop()?;
+        let conn = self
+            .conns
+            .borrow()
+            .get(id.raw())
+            .and_then(|e| e.try_lock())
+            .expect("corrupted pool idle list");
+        Some(OwnedConn::new(conn))
+    }
+
+    pub fn release(&self, id: ConnId) {
+        self.idle.borrow_mut().push(id);
+    }
+}
