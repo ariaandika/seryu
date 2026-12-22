@@ -15,21 +15,20 @@ use core::byte_str::ByteStr;
 use crate::alloc::Shared;
 use crate::client::{ClientManager, handler_fn};
 use crate::db::{Database, DbHandle};
+use crate::error::Error;
 use crate::http::Request;
 use crate::io::{IoEvents, IoRegistry};
 use crate::runtime::{Runtime, Task};
 use crate::server::Server;
-use crate::shared::Error;
 use crate::task::{Context, Scheduler};
 
-// shared
+// general
+mod alloc;
+mod error;
+mod io;
 mod log;
 mod shared;
 mod task;
-
-// OS
-mod alloc;
-mod io;
 
 // protocol
 mod http;

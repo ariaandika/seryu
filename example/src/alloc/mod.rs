@@ -1,4 +1,17 @@
 //! Dynamic memory allocation.
+//!
+//! This crate does not use rust [`GlobalAlloc`][core::alloc::GlobalAlloc] API.
+//!
+//! This module provide the following allocators:
+//!
+//! * [`StaticAlloc`], simmilar to [`core::alloc::StaticAllocator`]
+//!
+//! This module also provide utility types:
+//!
+//! * [`Shared`], `Shared<T>` is equivalent to `&'static T`
+//! * [`Locked`], a [`RefCell`] without lifetime bounded lock guard
+//!
+//! [`RefCell`]: core::cell::RefCell
 pub use core_alloc::alloc::Allocator;
 
 pub use alloc::{alloc, alloc_raw, layout_array};

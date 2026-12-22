@@ -1,6 +1,4 @@
-pub(crate) use error::{Error, Result, error};
-pub use global::{AsGlobalId, GlobalId};
-pub use crate::task::TaskId; // compatibility
-
-mod error;
-mod global;
+// compatibility
+pub use crate::task::TaskId;
+pub(crate) use crate::error::{error, Error, Result};
+pub(crate) use crate::task::{AsGlobalId, GlobalId};
