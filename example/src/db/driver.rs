@@ -3,7 +3,7 @@ use core::task::{self, Poll, ready};
 use seryu::event::Interest;
 use seryu::postgres::frontend;
 
-use crate::alloc::{Global, Shared};
+use crate::alloc::{Shared, StaticAlloc};
 use crate::db::{ConnId, DbHandle, DbState, OwnedConn, Session, SharedDb};
 use crate::io::IoRegistry;
 use crate::log;
@@ -20,7 +20,7 @@ impl Database {
     pub fn new(user: Shared<str>) -> Self {
         let task = TaskId::new(ConnId::placeholder());
         let state = DbState::new(user, task);
-        Self { shared: SharedDb::new(Shared::new(state, &Global)), startup: None }
+        Self { shared: SharedDb::new(Shared::new(state, &StaticAlloc)), startup: None }
     }
 
     pub fn handle(&self) -> DbHandle {

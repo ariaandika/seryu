@@ -35,7 +35,7 @@ impl Buffer {
 
     pub fn alloc_static(cap: usize) -> Buffer {
         let layout = alloc::layout_array::<u8>(cap);
-        let ptr = alloc::alloc_in(layout, &alloc::Global);
+        let ptr = alloc::alloc_raw(layout, &alloc::StaticAlloc);
         Self { ptr: ptr.cast(), len: 0, cap }
     }
 

@@ -1,14 +1,14 @@
 use core::alloc::Allocator;
 use core::mem::MaybeUninit;
 
-use core_alloc::alloc::Global;
 use core_alloc::boxed::Box;
 use seryu::event::Event as event;
 
+use crate::alloc::StaticAlloc;
 use crate::io::{Event, IoRegistry};
 use crate::shared::Result;
 
-pub struct IoEvents<A: Allocator = Global> {
+pub struct IoEvents<A: Allocator = StaticAlloc> {
     buf: Box<[MaybeUninit<event>], A>,
     len: usize,
     off: usize,
@@ -16,7 +16,7 @@ pub struct IoEvents<A: Allocator = Global> {
 
 impl IoEvents {
     pub fn new() -> Self {
-        Self::new_in(Global)
+        Self::new_in(StaticAlloc)
     }
 }
 

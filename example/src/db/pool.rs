@@ -3,23 +3,23 @@ use core::cell::{Cell, RefCell};
 use core_alloc::vec::Vec;
 use seryu::alloc::Slab;
 
-use crate::alloc::{Global, Locked, Shared, SharedLock};
+use crate::alloc::{Locked, Shared, SharedLock, StaticAlloc};
 use crate::db::{ConnId, ConnState, OwnedConn, Session};
 
 const MAX_CONN: usize = 4;
 
 pub struct Pool {
     count: Cell<usize>,
-    idle: RefCell<Vec<ConnId, Global>>,
-    conns: RefCell<Slab<SharedLock<ConnState>, Global>>,
+    idle: RefCell<Vec<ConnId, StaticAlloc>>,
+    conns: RefCell<Slab<SharedLock<ConnState>, StaticAlloc>>,
 }
 
 impl Pool {
     pub fn new() -> Self {
         Self {
             count: Cell::new(0),
-            idle: RefCell::new(Vec::with_capacity(MAX_CONN)),
-            conns: RefCell::new(Slab::new(MAX_CONN, Global)),
+            idle: RefCell::new(Vec::with_capacity_in(MAX_CONN, StaticAlloc)),
+            conns: RefCell::new(Slab::new(MAX_CONN, StaticAlloc)),
         }
     }
 
@@ -34,7 +34,7 @@ impl Pool {
     pub fn create(&self, session: Session) -> OwnedConn {
         let mut conns = self.conns.borrow_mut();
         let conn = ConnState::from_startup(ConnId::new(conns.peek_key()), session);
-        let conn = SharedLock::new(Shared::new(Locked::<_, ()>::new(conn), &Global));
+        let conn = SharedLock::new(Shared::new(Locked::<_, ()>::new(conn), &StaticAlloc));
         let owned = conn.try_lock().expect("just been created");
         let res = conns.insert(conn);
         if res.is_err() {

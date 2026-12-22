@@ -1,7 +1,7 @@
 use core::ptr::NonNull;
 use core::{fmt, marker, ops};
 
-use crate::alloc::{self, Allocator, Layout};
+use crate::alloc::{self, Allocator};
 
 // ===== Shared =====
 
@@ -14,15 +14,12 @@ pub struct Shared<T: ?Sized> {
     phantom: marker::PhantomData<T>,
 }
 
-#[expect(unsafe_code, reason = "`Shared` is a pointer wrapper")]
 impl<T: ?Sized> Shared<T> {
     pub fn new<A: Allocator>(value: T, alloc: &A) -> Self
     where
         T: Sized,
     {
-        let ptr = alloc::alloc_in(Layout::new::<T>(), alloc).cast::<T>();
-        unsafe { ptr.write(value) };
-        Self { ptr, phantom: marker::PhantomData }
+        Self { ptr: alloc::alloc(value, alloc), phantom: marker::PhantomData }
     }
 
     #[inline]
@@ -30,6 +27,7 @@ impl<T: ?Sized> Shared<T> {
         Self { ptr: NonNull::from_ref(value), phantom: marker::PhantomData }
     }
 
+    #[expect(unsafe_code, reason = "`Shared` is a pointer wrapper")]
     fn get(&self) -> &T {
         // SAFETY: allocation never deallocated, and only shared reference is exposed
         unsafe { self.ptr.as_ref() }

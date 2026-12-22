@@ -4,8 +4,6 @@ use core::arch::naked_asm;
 use genos::env::Stack;
 use genos::process;
 
-use crate::alloc::GlobalAlloc;
-
 // ===== entrypoint =====
 
 #[unsafe(naked)]
@@ -37,8 +35,3 @@ fn panic_handler(info: &core::panic::PanicInfo) -> ! {
 
 #[unsafe(no_mangle)]
 fn rust_eh_personality() {}
-
-// ===== global allocator =====
-
-#[global_allocator]
-static ALLOC: GlobalAlloc = GlobalAlloc::new_global();
