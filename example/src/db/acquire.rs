@@ -42,7 +42,7 @@ impl Future for Acquire {
             }
             None => {
                 if !me.is_queued {
-                    me.shared.queue().schedule(task);
+                    me.shared.enque(task);
                     me.is_queued = true;
                 }
                 Poll::Pending

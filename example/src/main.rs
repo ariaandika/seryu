@@ -24,10 +24,13 @@ use crate::task::{Context, Scheduler};
 
 // general
 mod alloc;
+mod cell;
 mod error;
 mod io;
 mod log;
 mod shared;
+
+// shared
 mod task;
 
 // protocol

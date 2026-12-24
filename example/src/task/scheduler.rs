@@ -1,33 +1,24 @@
-use crate::alloc::{Allocator, StaticAlloc};
-use crate::task::{TaskId, queue};
+use crate::alloc::StaticAlloc;
+use crate::cell::RingRc;
+use crate::task::TaskId;
 
 #[derive(Clone)]
-pub struct Scheduler<A: Allocator = StaticAlloc> {
-    queue: queue::Handle<TaskId, A>,
+pub struct Scheduler {
+    queue: RingRc<TaskId, StaticAlloc>,
 }
 
 impl Scheduler {
     pub fn new() -> Self {
-        Self::new_in(StaticAlloc)
-    }
-}
-
-impl<A: Allocator> Scheduler<A> {
-    pub fn new_in(alloc: A) -> Self {
-        Self { queue: queue::Handle::new(alloc) }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.queue.is_empty()
+        Self { queue: RingRc::new(32, StaticAlloc) }
     }
 
     pub fn schedule(&self, task: TaskId) {
-        if self.queue.push(task).is_err() {
+        if self.queue.push_back(task).is_err() {
             panic!("scheduler is out of capacity")
         }
     }
 
     pub fn pop_task(&self) -> Option<TaskId> {
-        self.queue.pop()
+        self.queue.pop_front()
     }
 }

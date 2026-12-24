@@ -28,7 +28,7 @@ impl Database {
     }
 
     pub fn drive(&mut self, _id: ConnId, cx: &mut Context) {
-        if !self.shared.queue().is_empty() {
+        if !self.shared.queue_empty() {
             self.create_session().expect("todo create session failure");
         }
         self.poll_startup(cx).expect("todo handle startup failure");
@@ -70,7 +70,7 @@ impl Database {
         };
         log::info!("[DATABASE] connected");
         self.startup.take();
-        if let Some(task) = self.shared.queue().pop_task() {
+        if let Some(task) = self.shared.deque() {
             cx.scheduler().schedule(task);
         }
         Ok(())

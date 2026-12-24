@@ -1,20 +1,25 @@
-use crate::alloc::Shared;
+use crate::alloc::{Shared, StaticAlloc};
+use crate::cell::RingCell;
 use crate::db::{ConnId, OwnedConn, Pool};
 use crate::task::{Scheduler, TaskId};
+
+pub type TaskQueue = RingCell<TaskId, StaticAlloc>;
+
+const QUEUE_CAP: usize = 64;
 
 // ===== DbState =====
 
 /// Shared database session states.
 pub struct DbState {
     user: Shared<str>,
-    queue: Scheduler,
+    queue: TaskQueue,
     pool: Pool,
     task: TaskId,
 }
 
 impl DbState {
     pub fn new(user: Shared<str>, task: TaskId) -> Self {
-        Self { user, queue: Scheduler::new(), pool: Pool::new(), task }
+        Self { user, queue: RingCell::new(QUEUE_CAP, StaticAlloc), pool: Pool::new(), task }
     }
 }
 
@@ -37,8 +42,18 @@ impl SharedDb {
         &self.0.pool
     }
 
-    pub(super) fn queue(&self) -> &Scheduler {
-        &self.0.queue
+    pub fn enque(&self, task: TaskId) {
+        if self.0.queue.push_back(task).is_err() {
+            panic!("db acquisition queue is out of capacity")
+        }
+    }
+
+    pub fn deque(&self) -> Option<TaskId> {
+        self.0.queue.pop_front()
+    }
+
+    pub fn queue_empty(&self) -> bool {
+        self.0.queue.is_empty()
     }
 
     pub fn acquire(&self, scheduler: &Scheduler) -> Option<OwnedConn> {
@@ -58,7 +73,7 @@ impl SharedDb {
 
     pub fn release(&self, id: ConnId, scheduler: &Scheduler) {
         self.0.pool.release(id);
-        if let Some(task) = self.0.queue.pop_task() {
+        if let Some(task) = self.0.queue.pop_front() {
             scheduler.schedule(task);
         }
     }

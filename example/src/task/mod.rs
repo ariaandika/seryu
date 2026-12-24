@@ -5,7 +5,6 @@ pub use context::Context;
 
 mod global;
 mod id;
-mod queue;
 mod scheduler;
 
 mod context;
