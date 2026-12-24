@@ -1,16 +1,16 @@
 use core::cell::{Cell, RefCell};
 
-use core_alloc::vec::Vec;
 use seryu::alloc::Slab;
 
 use crate::alloc::{Locked, Shared, SharedLock, StaticAlloc};
+use crate::cell::StackCell;
 use crate::db::{ConnId, ConnState, OwnedConn, Session};
 
 const MAX_CONN: usize = 4;
 
 pub struct Pool {
     count: Cell<usize>,
-    idle: RefCell<Vec<ConnId, StaticAlloc>>,
+    idle: StackCell<ConnId, StaticAlloc>,
     conns: RefCell<Slab<SharedLock<ConnState>, StaticAlloc>>,
 }
 
@@ -18,7 +18,7 @@ impl Pool {
     pub fn new() -> Self {
         Self {
             count: Cell::new(0),
-            idle: RefCell::new(Vec::with_capacity_in(MAX_CONN, StaticAlloc)),
+            idle: StackCell::new(MAX_CONN, StaticAlloc),
             conns: RefCell::new(Slab::new(MAX_CONN, StaticAlloc)),
         }
     }
@@ -49,7 +49,7 @@ impl Pool {
     // ===== Resource Acquisition =====
 
     pub fn acquire(&self) -> Option<OwnedConn> {
-        let id = self.idle.borrow_mut().pop()?;
+        let id = self.idle.pop()?;
         let conn = self
             .conns
             .borrow()
@@ -60,6 +60,8 @@ impl Pool {
     }
 
     pub fn release(&self, id: ConnId) {
-        self.idle.borrow_mut().push(id);
+        if self.idle.push(id).is_err() {
+            unreachable!("connection count is exceeding allowed max")
+        }
     }
 }
